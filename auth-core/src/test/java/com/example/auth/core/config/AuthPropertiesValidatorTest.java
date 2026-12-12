@@ -45,6 +45,50 @@ class AuthPropertiesValidatorTest {
         assertTrue(exception.getMessage().contains("grants"), exception.getMessage());
     }
 
+    @Test
+    void should_default_whitelist_when_empty() {
+        properties.setMustChangePasswordWhitelist(new ArrayList<>());
+
+        assertDoesNotThrow(() -> validator().validate());
+        assertTrue(properties.getMustChangePasswordWhitelist().contains("/api/web/auth/**"));
+    }
+
+    @Test
+    void should_reject_mock_when_dev_test_profile_missing() {
+        properties.getWechat().setMockEnabled(true);
+
+        IllegalStateException exception = assertThrows(IllegalStateException.class,
+                () -> validator().validate());
+
+        assertTrue(exception.getMessage().contains("dev/test"), exception.getMessage());
+    }
+
+    @Test
+    void should_allow_mock_in_dev_profile() {
+        properties.getWechat().setMockEnabled(true);
+        MockEnvironment environment = new MockEnvironment();
+        environment.setActiveProfiles("dev");
+
+        assertDoesNotThrow(() -> new AuthPropertiesValidator(properties, environment).validate());
+    }
+
+    @Test
+    void should_allow_permit_get_path_under_client_root() {
+        properties.setPermitGetPaths(List.of("/api/web/public/**"));
+
+        assertDoesNotThrow(() -> validator().validate());
+    }
+
+    @Test
+    void should_reject_permit_get_path_covering_auth_endpoint() {
+        properties.setPermitGetPaths(List.of("/api/web/auth/**"));
+
+        IllegalStateException exception = assertThrows(IllegalStateException.class,
+                () -> validator().validate());
+
+        assertTrue(exception.getMessage().contains("permit-get-paths"), exception.getMessage());
+    }
+
     private AuthPropertiesValidator validator() {
         return new AuthPropertiesValidator(properties, new MockEnvironment());
     }

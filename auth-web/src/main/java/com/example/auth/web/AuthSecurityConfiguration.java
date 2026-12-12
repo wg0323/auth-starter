@@ -15,6 +15,7 @@ import com.example.auth.web.security.JsonAuthEntryPoint;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
@@ -99,6 +100,14 @@ public class AuthSecurityConfiguration {
                 }
             }
         }
+        List<String> permitGetPaths = new ArrayList<>();
+        if (properties.getPermitGetPaths() != null) {
+            for (String path : properties.getPermitGetPaths()) {
+                if (path != null && !path.isBlank()) {
+                    permitGetPaths.add(path);
+                }
+            }
+        }
         http.securityMatcher(request -> path(request).startsWith(API_PREFIX))
                 .csrf(AbstractHttpConfigurer::disable)
                 .formLogin(AbstractHttpConfigurer::disable)
@@ -109,6 +118,11 @@ public class AuthSecurityConfiguration {
                 .authorizeHttpRequests(authorize -> {
                     authorize.requestMatchers(permitPaths.toArray(String[]::new)).permitAll();
                     authorize.requestMatchers("/api/public/**").permitAll();
+                    if (!permitGetPaths.isEmpty()) {
+                        String[] patterns = permitGetPaths.toArray(String[]::new);
+                        authorize.requestMatchers(HttpMethod.GET, patterns).permitAll();
+                        authorize.requestMatchers(HttpMethod.HEAD, patterns).permitAll();
+                    }
                     for (var entry : properties.getClients().entrySet()) {
                         ClientProperties client = entry.getValue();
                         String role = ROLE_PREFIX + entry.getKey().toUpperCase(Locale.ROOT);

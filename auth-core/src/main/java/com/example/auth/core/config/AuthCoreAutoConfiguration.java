@@ -171,6 +171,12 @@ public class AuthCoreAutoConfiguration {
     }
 
     @Bean
+    public AuthWeChatClientValidator authWeChatClientValidator(AuthProperties properties,
+                                                               ObjectProvider<WeChatAuthClient> weChatClientProvider) {
+        return new AuthWeChatClientValidator(properties, weChatClientProvider);
+    }
+
+    @Bean
     @ConditionalOnProperty(prefix = "app.auth.cleanup", name = "enabled", havingValue = "true",
             matchIfMissing = true)
     public AuthCleanupJob authCleanupJob(JdbcTemplate jdbcTemplate, StringRedisTemplate redisTemplate) {

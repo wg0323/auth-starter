@@ -26,6 +26,21 @@ public class TestBusinessController {
         return "profile";
     }
 
+    @GetMapping("/api/app/public/articles")
+    public String publicArticles() {
+        return "articles";
+    }
+
+    @PostMapping("/api/app/public/articles")
+    public String createArticle() {
+        return "created";
+    }
+
+    @GetMapping("/api/admin/public/notice")
+    public String publicNotice() {
+        return "notice";
+    }
+
     @GetMapping("/api/pay/notify")
     public String payNotify() {
         return "pay-notify";

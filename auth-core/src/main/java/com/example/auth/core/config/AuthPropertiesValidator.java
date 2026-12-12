@@ -9,6 +9,7 @@ import com.example.auth.core.util.AuthPathUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.InitializingBean;
 import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.util.StringUtils;
 
 /**
@@ -62,13 +63,18 @@ public class AuthPropertiesValidator implements InitializingBean {
         require(properties.getMaxSessionsPerClient() >= 1, "max-sessions-per-client 必须大于等于 1");
         validatePreviousKey();
         validateClients();
+        ensureWhitelistDefaults();
         validateWhitelist();
         validatePermitPaths();
+        validatePermitGetPaths();
+        validateMockProfile();
         if (properties.isProd(environment)) {
-            require(!properties.getWechat().isMockEnabled(), "prod 下不允许开启微信 Mock 登录");
             if (properties.getWorkerId() == 0 && properties.getDatacenterId() == 0) {
                 log.warn("prod 下 worker-id 与 datacenter-id 均为 0；多实例部署会生成重复雪花 ID，"
                         + "请为每个实例注入唯一值");
+            }
+            if (!properties.getCaptcha().isEnabled()) {
+                log.warn("prod 下 captcha.enabled=false，登录仅剩账号/IP 限流；对外开放登录入口前请开启滑块");
             }
         }
     }
@@ -119,23 +125,20 @@ public class AuthPropertiesValidator implements InitializingBean {
                         "client " + clientId + " 的 path 与其他端冲突");
             }
             paths.add(client.getPath());
-            validateWechat(clientId, client);
         }
     }
 
-    private void validateWechat(String clientId, ClientProperties client) {
-        for (GrantType grant : client.getGrants()) {
-            if (grant == GrantType.WECHAT_PHONE) {
-                require(StringUtils.hasText(properties.getWechat().getApp().getAppid())
-                                && StringUtils.hasText(properties.getWechat().getApp().getSecret()),
-                        "client " + clientId + " 启用微信手机号登录，必须配置 wechat.app.appid 与 secret");
-            }
-            if (grant == GrantType.WECHAT_OPENID || grant == GrantType.PASSWORD_WECHAT_BIND) {
-                require(StringUtils.hasText(properties.getWechat().getMerchant().getAppid())
-                                && StringUtils.hasText(properties.getWechat().getMerchant().getSecret()),
-                        "client " + clientId + " 启用微信免密登录，必须配置 wechat.merchant.appid 与 secret");
-            }
+    private void ensureWhitelistDefaults() {
+        List<String> whitelist = properties.getMustChangePasswordWhitelist();
+        if (whitelist != null && !whitelist.isEmpty()) {
+            return;
         }
+        whitelist = new ArrayList<>();
+        properties.setMustChangePasswordWhitelist(whitelist);
+        for (ClientProperties client : properties.getClients().values()) {
+            whitelist.add(client.getPath() + "/**");
+        }
+        log.info("must-change-password-whitelist 未配置，已默认放行各端认证路径：{}", whitelist);
     }
 
     private void validateWhitelist() {
@@ -159,8 +162,48 @@ public class AuthPropertiesValidator implements InitializingBean {
             for (Map.Entry<String, ClientProperties> entry : properties.getClients().entrySet()) {
                 require(!matchesProtected(path, entry.getValue().getPath()),
                         "permit-paths 不能放宽 client " + entry.getKey() + " 的受保护路径：" + path);
+                if (isUnderClientRoot(path, entry.getValue().getPath())) {
+                    log.warn("permit-paths 中的 {} 位于 client {} 根路径下，所有 HTTP 方法都会匿名放行；"
+                                    + "如只需放行 GET，请改用 permit-get-paths",
+                            path, entry.getKey());
+                }
             }
         }
+    }
+
+    private void validatePermitGetPaths() {
+        List<String> paths = properties.getPermitGetPaths();
+        if (paths == null) {
+            return;
+        }
+        for (String path : paths) {
+            require(StringUtils.hasText(path) && path.equals(path.trim()) && path.startsWith("/"),
+                    "permit-get-paths 的每一项不能有首尾空白且必须以 / 开头");
+            for (Map.Entry<String, ClientProperties> entry : properties.getClients().entrySet()) {
+                require(!matchesProtected(path, entry.getValue().getPath()),
+                        "permit-get-paths 不能放宽 client " + entry.getKey() + " 的受保护路径：" + path);
+            }
+        }
+    }
+
+    private void validateMockProfile() {
+        if (!properties.getWechat().isMockEnabled()) {
+            return;
+        }
+        if (properties.isProd(environment)) {
+            throw new IllegalStateException("认证配置非法：prod 下不允许开启微信 Mock 登录");
+        }
+        require(environment.acceptsProfiles(Profiles.of("dev", "test")),
+                "wechat.mock-enabled=true 但当前未激活 dev/test profile，Mock 客户端不会注册；"
+                        + "请激活 dev/test 或关闭 mock-enabled");
+    }
+
+    private boolean isUnderClientRoot(String pattern, String clientPath) {
+        String root = AuthPathUtils.clientRoot(clientPath);
+        if (root == null || root.indexOf('/', 1) <= 0) {
+            return false;
+        }
+        return pattern.equals(root) || pattern.startsWith(root + "/") || pattern.startsWith(root + "/*");
     }
 
     private boolean matchesProtected(String pattern, String clientPath) {
@@ -169,7 +212,8 @@ public class AuthPropertiesValidator implements InitializingBean {
                 || AuthPathUtils.matchesAny(List.of(pattern), clientPath + "/sessions")
                 || AuthPathUtils.matchesAny(List.of(pattern), clientPath + "/info")
                 || AuthPathUtils.matchesAny(List.of(pattern), clientPath + "/refresh")
-                || AuthPathUtils.matchesAny(List.of(pattern), clientPath + "/logout");
+                || AuthPathUtils.matchesAny(List.of(pattern), clientPath + "/logout")
+                || AuthPathUtils.matchesAny(List.of(pattern), clientPath + "/logout-all");
     }
 
     private void require(boolean condition, String message) {

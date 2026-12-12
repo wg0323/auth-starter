@@ -191,6 +191,14 @@ public class AuthLoginService {
                 .ip(ip)
                 .userAgent(ua);
         switch (grant) {
+            case PASSWORD -> {
+                requireText(data.username(), "username");
+                requireText(data.password(), "password");
+            }
+            case SMS -> {
+                requireText(data.username(), "username");
+                requireText(data.smsCode(), "smsCode");
+            }
             case WECHAT_PHONE -> {
                 if (!limiter.allowWechatPhone(ip)) {
                     throw AuthException.rateLimited(WECHAT_RATE_RETRY_SECONDS);
@@ -213,6 +221,8 @@ public class AuthLoginService {
                 builder.verifiedOpenid(openid);
             }
             case PASSWORD_WECHAT_BIND -> {
+                requireText(data.username(), "username");
+                requireText(data.password(), "password");
                 consumeWechatCode(data.wxCode(), false);
                 String openid = requireWeChatClient().getOpenid(data.wxCode(),
                         WeChatAuthClient.WeChatApp.MERCHANT);
@@ -225,6 +235,12 @@ public class AuthLoginService {
             }
         }
         return builder.build();
+    }
+
+    private void requireText(String value, String field) {
+        if (value == null || value.isBlank()) {
+            throw new AuthException(AuthErrorCode.PARAM_INVALID, field + " 不能为空");
+        }
     }
 
     private void consumeWechatCode(String code, boolean phone) {

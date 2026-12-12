@@ -5,6 +5,7 @@ import java.util.List;
 
 import com.example.auth.core.config.ClientProperties;
 import com.example.auth.core.config.TransportType;
+import com.example.auth.core.error.AuthErrorCode;
 import com.example.auth.core.error.AuthException;
 import com.example.auth.core.model.AuthPrincipal;
 import com.example.auth.core.model.AuthTokens;
@@ -68,6 +69,10 @@ public class AuthController {
         response.setHeader(HttpHeaders.CACHE_CONTROL, NO_STORE);
         String clientId = requestResolver.resolveClientId(request);
         ClientProperties client = requestResolver.requireClient(clientId);
+        if (client.getTransport() == TransportType.BODY
+                && (body.deviceId() == null || body.deviceId().isBlank())) {
+            throw new AuthException(AuthErrorCode.PARAM_INVALID, "deviceId 不能为空");
+        }
         LoginRequestData data = new LoginRequestData(body.grantType(), body.username(), body.password(),
                 body.smsCode(), body.phoneCode(), body.code(), body.deviceId(), body.captchaTicket());
         LoginResult result = loginService.login(data, clientId, requestResolver.clientIp(request),

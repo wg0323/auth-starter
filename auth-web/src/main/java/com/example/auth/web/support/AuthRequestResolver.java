@@ -4,6 +4,7 @@ import com.example.auth.core.config.AuthProperties;
 import com.example.auth.core.config.ClientProperties;
 import com.example.auth.core.error.AuthException;
 import com.example.auth.core.util.AuthMaskUtils;
+import com.example.auth.core.util.AuthPathUtils;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.util.StringUtils;
@@ -25,6 +26,20 @@ public class AuthRequestResolver {
      * @return 端标识
      */
     public String resolveClientId(HttpServletRequest request) {
+        String clientId = resolveClientIdOrNull(request);
+        if (clientId == null) {
+            throw AuthException.clientMismatch();
+        }
+        return clientId;
+    }
+
+    /**
+     * 按 client 认证路径解析端，不匹配时返回 null。
+     *
+     * @param request 请求
+     * @return 端标识，未匹配返回 null
+     */
+    public String resolveClientIdOrNull(HttpServletRequest request) {
         String path = path(request);
         String matched = null;
         for (var entry : properties.getClients().entrySet()) {
@@ -35,10 +50,36 @@ public class AuthRequestResolver {
                 }
             }
         }
-        if (matched == null) {
-            throw AuthException.clientMismatch();
+        return matched;
+    }
+
+    /**
+     * 按 client 根路径解析端，不匹配时返回 null；用于 business 路径的跨端校验。
+     *
+     * @param request 请求
+     * @return 端标识，未匹配返回 null
+     */
+    public String resolveClientIdByRootOrNull(HttpServletRequest request) {
+        String path = path(request);
+        String matched = null;
+        int matchedLength = -1;
+        for (var entry : properties.getClients().entrySet()) {
+            String root = AuthPathUtils.clientRoot(entry.getValue().getPath());
+            if (!isBusinessRoot(root)) {
+                continue;
+            }
+            if (path.equals(root) || path.startsWith(root + "/")) {
+                if (root.length() > matchedLength) {
+                    matched = entry.getKey();
+                    matchedLength = root.length();
+                }
+            }
         }
         return matched;
+    }
+
+    private boolean isBusinessRoot(String root) {
+        return root != null && root.length() > 1 && root.indexOf('/', 1) > 0;
     }
 
     /**

@@ -1,6 +1,7 @@
 package com.example.auth.testapp;
 
 import com.example.auth.core.config.AuthPropertiesValidator;
+import com.example.auth.core.config.TransportType;
 import com.example.auth.test.AuthConsistencyTestSupport;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.AfterAll;
@@ -26,6 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 /**
  * starter 仓库自身的参考实现：继承 auth-test 的可复用套件并补两条滑块端点冒烟用例。
@@ -138,6 +140,50 @@ class AuthConsistencySuiteTest extends AuthConsistencyTestSupport {
     public void shouldAllowConfiguredPermitPathWithoutToken() throws Exception {
         MvcResult result = perform(get("/api/pay/notify"));
         assertEquals(HTTP_OK, result.getResponse().getStatus(), responseText(result));
+    }
+
+    @Test
+    public void shouldAllowGetOnPermitGetPathWithoutToken() throws Exception {
+        MvcResult result = perform(get("/api/app/public/articles"));
+        assertEquals(HTTP_OK, result.getResponse().getStatus(), responseText(result));
+    }
+
+    @Test
+    public void shouldRejectPostOnPermitGetPathWithoutToken() throws Exception {
+        MvcResult result = perform(post("/api/app/public/articles"));
+        assertEquals(HTTP_UNAUTHORIZED, result.getResponse().getStatus(), responseText(result));
+    }
+
+    @Test
+    public void shouldRejectAppTokenOnAdminPermitGetPath() throws Exception {
+        String appToken = accessToken(login(appClientId(), appAccount(), newDeviceId("app")));
+        MvcResult result = getWithBearer("/api/admin/public/notice", appToken);
+        assertEquals(HTTP_UNAUTHORIZED, result.getResponse().getStatus(), responseText(result));
+        assertEquals(40103, businessCode(result));
+    }
+
+    @Test
+    public void shouldAllowMatchingClientTokenOnPermitGetPath() throws Exception {
+        String appToken = accessToken(login(appClientId(), appAccount(), newDeviceId("app")));
+        MvcResult result = getWithBearer("/api/app/public/articles", appToken);
+        assertEquals(HTTP_OK, result.getResponse().getStatus(), responseText(result));
+    }
+
+    @Test
+    public void shouldRejectBodyLoginWithoutDeviceId() throws Exception {
+        Assumptions.assumeTrue(client(appClientId()).getTransport() == TransportType.BODY);
+        MvcResult result = postJson(appPath() + "/login",
+                loginBody(appAccount(), appAccount().password(), null));
+        assertEquals(HTTP_BAD_REQUEST, result.getResponse().getStatus(), responseText(result));
+        assertEquals(40000, businessCode(result));
+    }
+
+    @Test
+    public void shouldRejectPasswordLoginWithoutPassword() throws Exception {
+        MvcResult result = postJson(adminPath() + "/login",
+                Map.of("grantType", "password", "username", adminAccount().username()));
+        assertEquals(HTTP_BAD_REQUEST, result.getResponse().getStatus(), responseText(result));
+        assertEquals(40000, businessCode(result));
     }
 
     @Test

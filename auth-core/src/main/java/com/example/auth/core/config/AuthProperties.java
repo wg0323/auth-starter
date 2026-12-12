@@ -53,6 +53,9 @@ public class AuthProperties {
     /** 额外放行的 Ant 路径，用于支付回调等业务公开接口。 */
     private List<String> permitPaths = new ArrayList<>();
 
+    /** 仅放行 GET/HEAD 的 Ant 路径，用于可选登录的公共读接口；允许位于 client 根路径下。 */
+    private List<String> permitGetPaths = new ArrayList<>();
+
     /** 雪花 ID 的 workerId，多实例必须唯一。 */
     private int workerId;
 

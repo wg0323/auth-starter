@@ -9,11 +9,9 @@ import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Future;
@@ -111,12 +109,6 @@ public abstract class AuthConsistencyTestSupport {
     private static final String SECRET_OLD = "0123456789abcdef0123456789abcdef";
     private static final String SECRET_NEW = "abcdef0123456789abcdef0123456789";
 
-    private static final String[] AUTH_KEY_PATTERNS = {
-            "auth:ver:*", "auth:state:*", "auth:revoked:sid:*", "auth:grace:*",
-            "auth:rl:*", "auth:wx:*", "auth:captcha:ticket:*", "auth:captcha:req:*",
-            "auth:authz:*", "auth:job:*"
-    };
-
     @Autowired
     protected MockMvc mockMvc;
 
@@ -143,19 +135,7 @@ public abstract class AuthConsistencyTestSupport {
 
     @BeforeEach
     protected void resetAuthState() {
-        jdbcTemplate.update("DELETE FROM auth_refresh_token");
-        jdbcTemplate.update("DELETE FROM auth_user_state");
-        jdbcTemplate.update("DELETE FROM auth_audit_log");
-        Set<String> keys = new HashSet<>();
-        for (String pattern : AUTH_KEY_PATTERNS) {
-            Set<String> found = redisTemplate.keys(pattern);
-            if (found != null) {
-                keys.addAll(found);
-            }
-        }
-        if (!keys.isEmpty()) {
-            redisTemplate.delete(keys);
-        }
+        AuthTestStateCleaner.reset(jdbcTemplate, redisTemplate);
         prepareTestData();
     }
 

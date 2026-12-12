@@ -25,6 +25,9 @@ app:
       - /api/admin/user/password
     permit-paths:
       - /api/pay/**
+    permit-get-paths:
+      - /api/admin/public/**
+      - /api/app/public/**
     cookie:
       secure: true
       same-site: Strict

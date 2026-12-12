@@ -55,6 +55,13 @@ public class AuthStateFilter extends OncePerRequestFilter {
             responseWriter.write(response, AuthErrorCode.TOKEN_INVALID);
             return;
         }
+        if (isPermitRequest(request)) {
+            String requestClientId = requestResolver.resolveClientIdByRootOrNull(request);
+            if (requestClientId != null && !requestClientId.equals(principal.clientId())) {
+                responseWriter.write(response, AuthErrorCode.CLIENT_MISMATCH);
+                return;
+            }
+        }
         AuthStateService.RequestAuthState state;
         try {
             state = authStateService.loadRequestState(principal.clientId(), principal.userId(),
@@ -84,6 +91,16 @@ public class AuthStateFilter extends OncePerRequestFilter {
         }
         applyPermissions(authentication, principal, state.version());
         filterChain.doFilter(request, response);
+    }
+
+    private boolean isPermitRequest(HttpServletRequest request) {
+        String path = requestResolver.path(request);
+        if (AuthPathUtils.matchesAny(properties.getPermitPaths(), path)) {
+            return true;
+        }
+        String method = request.getMethod();
+        return ("GET".equalsIgnoreCase(method) || "HEAD".equalsIgnoreCase(method))
+                && AuthPathUtils.matchesAny(properties.getPermitGetPaths(), path);
     }
 
     private void applyPermissions(Authentication authentication, AuthPrincipal principal, long authVersion) {
