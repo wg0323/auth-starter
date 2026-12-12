@@ -145,7 +145,7 @@ public class RefreshTokenService {
             throw AuthException.sessionRevoked();
         }
 
-        AuthState state = authStateService.getState(row.userId());
+        AuthState state = authStateService.getState(row.clientId(), row.userId());
         if (!state.enabled()) {
             revokeAndDeny(row.familyId(), REASON_ACCOUNT_DISABLE);
             throw AuthException.accountDisabled();

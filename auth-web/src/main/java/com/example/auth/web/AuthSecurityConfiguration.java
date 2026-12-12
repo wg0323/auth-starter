@@ -92,6 +92,13 @@ public class AuthSecurityConfiguration {
             permitPaths.add(client.getPath() + "/captcha/verify");
             permitPaths.add(client.getPath() + "/logout");
         }
+        if (properties.getPermitPaths() != null) {
+            for (String path : properties.getPermitPaths()) {
+                if (path != null && !path.isBlank()) {
+                    permitPaths.add(path);
+                }
+            }
+        }
         http.securityMatcher(request -> path(request).startsWith(API_PREFIX))
                 .csrf(AbstractHttpConfigurer::disable)
                 .formLogin(AbstractHttpConfigurer::disable)

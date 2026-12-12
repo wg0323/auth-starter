@@ -24,4 +24,9 @@ public class TestBusinessController {
     public String profile() {
         return "profile";
     }
+
+    @GetMapping("/api/pay/notify")
+    public String payNotify() {
+        return "pay-notify";
+    }
 }

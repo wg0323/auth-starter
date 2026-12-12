@@ -34,6 +34,15 @@ public class AuthEndpointRegistrar implements SmartInitializingSingleton {
 
     @Override
     public void afterSingletonsInstantiated() {
+        if (!properties.getEndpoints().isEnabled()) {
+            if (properties.getCaptcha().isEnabled()) {
+                log.warn("认证端点自动注册已关闭，但 captcha.enabled=true；业务必须自行提供各 client 的 /captcha 与 "
+                                + "/captcha/verify，否则连续失败 {} 次后登录会持续返回 40112",
+                        properties.getCaptcha().getRequiredAfterFailures());
+            }
+            log.info("认证端点自动注册已关闭（app.auth.endpoints.enabled=false）");
+            return;
+        }
         AuthController controller = applicationContext.getBean(AuthController.class);
         for (String clientId : properties.getClients().keySet()) {
             String basePath = properties.getClients().get(clientId).getPath();
@@ -64,8 +73,7 @@ public class AuthEndpointRegistrar implements SmartInitializingSingleton {
         try {
             Method targetMethod = handler.getClass().getMethod(methodName, parameterTypes);
             RequestMappingInfo info = RequestMappingInfo.paths(path).methods(method).build();
-            handlerMapping.registerMapping(info, handler, targetMethod);
-            log.debug("注册认证端点 {} {}", method, path);
+            doRegister(info, handler, targetMethod, method.name(), path);
         } catch (NoSuchMethodException ex) {
             throw new IllegalStateException("认证端点方法缺失：" + methodName, ex);
         }
@@ -74,16 +82,27 @@ public class AuthEndpointRegistrar implements SmartInitializingSingleton {
     private void registerCaptcha(String basePath, Object handler) {
         try {
             Method captcha = handler.getClass().getMethod("captcha", String.class, HttpServletRequest.class);
-            handlerMapping.registerMapping(
-                    RequestMappingInfo.paths(basePath + "/captcha").methods(RequestMethod.GET).build(),
-                    handler, captcha);
+            String captchaPath = basePath + "/captcha";
+            doRegister(RequestMappingInfo.paths(captchaPath).methods(RequestMethod.GET).build(),
+                    handler, captcha, RequestMethod.GET.name(), captchaPath);
             Method verify = handler.getClass().getMethod("verify", CaptchaVerifyRequest.class,
                     HttpServletRequest.class);
-            handlerMapping.registerMapping(
-                    RequestMappingInfo.paths(basePath + "/captcha/verify").methods(RequestMethod.POST).build(),
-                    handler, verify);
+            String verifyPath = basePath + "/captcha/verify";
+            doRegister(RequestMappingInfo.paths(verifyPath).methods(RequestMethod.POST).build(),
+                    handler, verify, RequestMethod.POST.name(), verifyPath);
         } catch (NoSuchMethodException ex) {
             throw new IllegalStateException("验证码端点方法缺失", ex);
+        }
+    }
+
+    private void doRegister(RequestMappingInfo info, Object handler, Method method, String httpMethod,
+                            String path) {
+        try {
+            handlerMapping.registerMapping(info, handler, method);
+            log.debug("注册认证端点 {} {}", httpMethod, path);
+        } catch (IllegalStateException ex) {
+            throw new IllegalStateException("认证端点 " + httpMethod + " " + path
+                    + " 已被业务映射占用；请删除旧映射，或设置 app.auth.endpoints.enabled=false 后自行实现认证端点", ex);
         }
     }
 }

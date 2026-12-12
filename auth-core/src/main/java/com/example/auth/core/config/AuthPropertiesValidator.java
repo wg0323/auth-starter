@@ -61,6 +61,7 @@ public class AuthPropertiesValidator implements InitializingBean {
         validatePreviousKey();
         validateClients();
         validateWhitelist();
+        validatePermitPaths();
         if (properties.isProd(environment)) {
             require(!properties.getWechat().isMockEnabled(), "prod 下不允许开启微信 Mock 登录");
         }
@@ -135,6 +136,30 @@ public class AuthPropertiesValidator implements InitializingBean {
             require(AuthPathUtils.matchesAny(whitelist, probe),
                     "must-change-password-whitelist 未覆盖 client " + entry.getKey() + " 的认证路径");
         }
+    }
+
+    private void validatePermitPaths() {
+        List<String> paths = properties.getPermitPaths();
+        if (paths == null) {
+            return;
+        }
+        for (String path : paths) {
+            require(StringUtils.hasText(path) && path.equals(path.trim()) && path.startsWith("/"),
+                    "permit-paths 的每一项不能有首尾空白且必须以 / 开头");
+            for (Map.Entry<String, ClientProperties> entry : properties.getClients().entrySet()) {
+                require(!matchesProtected(path, entry.getValue().getPath()),
+                        "permit-paths 不能放宽 client " + entry.getKey() + " 的受保护路径：" + path);
+            }
+        }
+    }
+
+    private boolean matchesProtected(String pattern, String clientPath) {
+        String root = AuthPathUtils.clientRoot(clientPath);
+        return AuthPathUtils.matchesAny(List.of(pattern), root + "/probe")
+                || AuthPathUtils.matchesAny(List.of(pattern), clientPath + "/sessions")
+                || AuthPathUtils.matchesAny(List.of(pattern), clientPath + "/info")
+                || AuthPathUtils.matchesAny(List.of(pattern), clientPath + "/refresh")
+                || AuthPathUtils.matchesAny(List.of(pattern), clientPath + "/logout");
     }
 
     private void require(boolean condition, String message) {

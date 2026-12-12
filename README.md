@@ -93,9 +93,10 @@ cmd /c "mysql -u root -p myapp < db\auth.sql"
 ```xml
 <dependency>
     <groupId>com.example.auth</groupId>
-    <artifactId>auth-spring-boot-starter</artifactId>
+    <artifactId>auth-web</artifactId>
     <version>1.0.0</version>
 </dependency>
+<!-- auth-web 传递 auth-core，业务侧不需要单独引 auth-core -->
 
 <!-- 仅小程序项目需要 -->
 <dependency>
@@ -146,6 +147,10 @@ app:
       - /api/merchant/auth/**
       - /api/web/auth/**
       - /api/mobile/auth/**
+    # 业务公开回调，路径模式；不能覆盖 client 受保护路径
+    permit-paths: []
+    endpoints:
+      enabled: true
     cookie:
       secure: true
       same-site: Strict
@@ -254,7 +259,8 @@ public class AdminStateProvider implements AuthStateProvider {
     private final SysUserMapper sysUserMapper;
 
     @Override
-    public AuthState load(Long userId) {
+    public AuthState load(String clientId, Long userId) {
+        // clientId 用于区分 admin/app/merchant 等账号域；userId 必须全局唯一
         SysUser user = sysUserMapper.selectById(userId);
         if (user == null || !Integer.valueOf(1).equals(user.getStatus())) {
             return AuthState.disabledState();
@@ -264,7 +270,7 @@ public class AdminStateProvider implements AuthStateProvider {
 }
 ```
 
-`enabled` 与 `mustChangePassword` 必须一起返回，starter 会把两者写入 `auth:state:{uid}` 并缓存 60 秒。业务改密时必须同步更新自己的 `must_change_password` 标记（或等价字段），否则缓存过期后 SPI 仍会返回 true；`SessionService.onCredentialChanged` 负责递增版本、撤销其他会话、清缓存并把 `auth_user_state` 行置 0。
+`clientId` 是端标识，用于业务区分账号域（如 admin 查 `sys_user`、app 查 `member`）；`userId` 必须全局唯一：**禁止手工插入非雪花 ID 的账号行**（测试数据最容易这么干），否则 member 与 sys_user 同号会共享 `auth:state`/`auth:ver` 与 `auth_user_state`，改密会互相踢下线；`auth:state:{uid}` 缓存仍按 `userId` 复用。`enabled` 与 `mustChangePassword` 必须一起返回，starter 会把两者写入 `auth:state:{uid}` 并缓存 60 秒。业务改密时必须同步更新自己的 `must_change_password` 标记（或等价字段），否则缓存过期后 SPI 仍会返回 true；`SessionService.onCredentialChanged` 负责递增版本、撤销其他会话、清缓存并把 `auth_user_state` 行置 0。
 
 可选三个：
 
@@ -298,18 +304,24 @@ mvn spring-boot:run -Dspring-boot.run.profiles=dev
 | `app.auth.key-id` / `previous-*` | 当前与轮换期旧密钥，必须成对配置 | `k1` |
 | `app.auth.refresh-grace` | 并发刷新宽限，5~60 秒 | `30s` |
 | `app.auth.max-sessions-per-client` | 单用户单端最大会话数，超出踢最旧 | `5` |
+| `app.auth.long-to-string` | 是否全局把 `Long`/`long` 序列化为字符串；存量项目可关闭 | `true` |
+| `app.auth.permit-paths` | 额外放行的路径模式，**只用于无身份依赖的回调**；启动校验会拒绝覆盖 client 受保护路径的模式，禁止指向 client 根下的业务接口 | 空 |
+| `app.auth.endpoints.enabled` | 是否按 `clients[].path` 自动注册认证端点；保留旧 Controller 时设 `false`，此时若 `captcha.enabled=true` 需自行提供 `/captcha` 端点 | `true` |
 | `app.auth.clients.*.transport` | `cookie` 或 `body` | `body` |
 | `app.auth.clients.*.access-ttl` | access 有效期，最大 30 分钟 | `30m` |
 | `app.auth.clients.*.refresh-idle-ttl` | refresh 空闲有效期 | `7d` |
 | `app.auth.clients.*.refresh-absolute-ttl` | refresh 绝对有效期，轮换不延长 | `7d` |
 | `app.auth.cookie.secure` | 固定 `true`，配 `false` 启动失败 | `true` |
+| `app.auth.captcha.enabled` | 是否启用滑块；关闭后登录不再要求 `captchaTicket` | `true` |
 | `app.auth.captcha.required-after-failures` | 第几次失败后要求滑块 | `3` |
 | `app.auth.wechat.mock-enabled` | 仅 dev/test 可为 `true` | `false` |
 | `app.auth.cleanup.enabled` | 是否启用每日清理任务 | `true` |
 | `app.auth.worker-id` / `datacenter-id` | 雪花 ID 实例号，多实例必须唯一（0~31） | `0` |
-| `spring.forward-headers-strategy` | 让 `getRemoteAddr()` 取代理后的真实 IP（Boot 配置键为 `server.forward-headers-strategy`） | 无 |
+| `server.forward-headers-strategy` | 让 `getRemoteAddr()` 取代理后的真实 IP（Boot 配置键） | 无 |
 
 完整参数表见 [docs/auth-standard.md 第 5、21 章](./docs/auth-standard.md)。
+
+> `app.auth.endpoints.enabled=false` 只关闭自动注册，解决的是路径/报文形状不兼容；它不改变 refresh 凭证模型（starter 的 refresh 必须传 refresh token），Cookie 写入、`OriginGuard`、审计与限流也需业务自行保证。适合“已有第三方客户端锁死报文”的场景，不是少改一点的捷径。
 
 ## 部署指南
 
@@ -345,7 +357,7 @@ location / {
 
 - 管理后台静态资源与 `/api` 必须同域；生产不要给 `/api` 开 CORS。
 - `__Secure-` Cookie 只在 HTTPS 或 `localhost` 下有效；开发用 Vite proxy，不要用内网 IP 直连 http。
-- Redis 使用独立实例或独立 database，`maxmemory-policy noeviction`，禁止公网访问。
+- Redis 使用独立实例或独立 database，`maxmemory-policy noeviction`，禁止公网访问；切换 database 只改配置不迁数据，业务侧缓存、库存、锁、幂等键需在切换后预热或重建。
 - 服务器开启 NTP/chrony；时钟漂移超过 60 秒会导致 token 误判。
 - MySQL 备份包含三张 auth 表；会话丢失只影响登录态。
 - 生产设置 `knife4j.production=true`，Actuator 不对外暴露。
@@ -399,7 +411,7 @@ AUTH_TEST_LOCAL=true mvn clean test -pl auth-test -am -Dmaven.test.skip=false
 
 本地模式可通过 `AUTH_TEST_MYSQL_URL`、`AUTH_TEST_MYSQL_USERNAME`、`AUTH_TEST_MYSQL_PASSWORD`、`AUTH_TEST_REDIS_HOST`、`AUTH_TEST_REDIS_PORT` 覆盖连接；默认连接 `localhost:3306/auth_test`（`createDatabaseIfNotExist=true`）与 `localhost:6379` 的 15 号库，测试前只清理 `auth:*` 键，不会动业务库和 tianai 资源键。
 
-`auth-test` 模块内置 26 条用例：24 条基类用例（覆盖第 16 章 25 个场景，刷新宽限与 cookie/body 设备差异合并验证）+ 2 条滑块端点冒烟；`auth-core` 另有 2 条权限缓存用例，共 28 条。
+`auth-test` 模块共 37 条用例：24 条基类用例（覆盖第 16 章 25 个场景，刷新宽限与 cookie/body 设备差异合并验证）+ 2 条滑块端点冒烟 + 1 条关闭滑块回归 + 1 条 `user.id` 序列化 + 6 条 permit-path + 1 条状态 SPI 透传 `clientId` + 2 条端点注册器；`auth-core` 另有 2 条权限缓存用例，共 39 条。
 
 业务项目继承 `AuthConsistencyTestSupport`，提供 `@SpringBootTest` 上下文、DataSource/Redis 容器与 `PrincipalLoader`/`AuthStateProvider`/`WeChatAuthClient` 桩即可运行 24 条用例。参考 `auth-test/src/test/java/com/example/auth/testapp/AuthConsistencySuiteTest.java`。默认测试账号为 `admin`/`appuser`/`mustchange`/`disabled`，密码 `p@ss`，用户 ID `1/2/4/5`；如测试数据不同，覆盖 `adminAccount()` 等方法。测试库需先执行 `db/auth.sql`（或由业务测试初始化器建表），基类在每个用例前清空三张 auth 表与 `auth:*` 键。
 
@@ -408,10 +420,11 @@ AUTH_TEST_LOCAL=true mvn clean test -pl auth-test -am -Dmaven.test.skip=false
 - 登录、统一失败码、停用账号、端角色隔离
 - 签名篡改、过期、刷新轮换与宽限、超期重放、并发刷新、设备不一致
 - 登出、全端登出、改密、会话上限、强制改密白名单
-- 三次失败后滑块、票据一次性、微信 code 一码一用
+- 三次失败后滑块、票据一次性、关闭滑块后不再要求票据、微信 code 一码一用
 - 跨端刷新、绝对过期、Cookie 属性、审计脱敏
 - 密钥轮换、Redis 宕机 503、prod Mock 启动失败
 - 滑块挑战生成、校验后签发票据
+- 公开回调放行、端点自动注册开关与冲突提示、状态 SPI 透传 `clientId`
 
 Testcontainers 在受限 Docker 镜像源下通过 Surefire 注入 `ryuk.disabled=true`（见 `auth-test/pom.xml`），容器仍由 `@AfterAll` 正常停止；镜像使用本机已有的 `mysql:8.0` 与 `redis:8.6.3`。
 
@@ -436,6 +449,12 @@ Testcontainers 在受限 Docker 镜像源下通过 Surefire 注入 `ryuk.disable
 
 **Q：登录成功但后续接口 401？**
 A：先确认请求带了 `Authorization: Bearer`；再检查 `auth:ver:{uid}` 是否被业务改密/停用逻辑删除、服务器时钟是否漂移；版本不匹配返回 40101，客户端应静默刷新一次。
+
+**Q：启动报 `Ambiguous mapping`？**
+A：旧 Controller 占用了 `{clients[].path}/login`、`/refresh` 或 `/logout`。删除旧映射，或设 `app.auth.endpoints.enabled=false` 由业务自行实现认证端点；异常信息会给出冲突的 HTTP 方法与路径。注意带 `consumes/produces` 的旧映射可能不报 Ambiguous 而静默胜出，迁移时仍应删除旧映射；关闭端点注册只解决路径/报文形状，不改变 refresh 凭证模型，Cookie 写入、`OriginGuard`、审计、限流需业务自行保证；若 `captcha.enabled=true` 还需自行提供 `/captcha` 与 `/captcha/verify`，否则连续失败后会 40112。
+
+**Q：支付回调/第三方通知 401？**
+A：把路径加入 `app.auth.permit-paths`（路径模式），例如 `/api/pay/**`；它只用于无身份依赖的回调，禁止指向 client 根下的业务接口；不要写 `/api/**`、`/api/admin/**` 这类覆盖 client 受保护路径的模式，启动校验会拒绝；也不要为此再写覆盖 `/api/**` 的 `SecurityFilterChain`。
 
 **Q：Cookie 没写入？**
 A：`__Secure-` 前缀要求 HTTPS 或 `localhost`；内网 IP + http 会被浏览器丢弃。确认同域、`Path` 与 client path 一致、没有跨域。

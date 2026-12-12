@@ -491,7 +491,7 @@ public abstract class AuthConsistencyTestSupport {
     @Test
     public void shouldReturn503WhenRedisUnavailable() throws Exception {
         AuthStateService stateService = mock(AuthStateService.class);
-        when(stateService.loadRequestState(anyLong(), anyString()))
+        when(stateService.loadRequestState(anyString(), anyLong(), anyString()))
                 .thenThrow(new RedisConnectionFailureException("down"));
 
         AuthStateFilter filter = new AuthStateFilter(stateService, authProperties,

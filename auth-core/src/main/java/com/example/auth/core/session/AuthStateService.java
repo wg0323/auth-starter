@@ -37,16 +37,17 @@ public class AuthStateService {
     /**
      * 读取账号状态，未命中缓存时回业务 SPI。
      *
-     * @param userId 用户 ID
+     * @param clientId 端标识，透传给业务 SPI
+     * @param userId   用户 ID
      * @return 账号状态
      */
-    public AuthState getState(Long userId) {
+    public AuthState getState(String clientId, Long userId) {
         String key = AuthRedisKeys.state(userId);
         String cached = redisTemplate.opsForValue().get(key);
         if (cached != null) {
             return readState(cached);
         }
-        AuthState state = authStateProvider.load(userId);
+        AuthState state = authStateProvider.load(clientId, userId);
         AuthState actual = state == null ? AuthState.disabledState() : state;
         cacheState(key, actual);
         return actual;
@@ -146,11 +147,12 @@ public class AuthStateService {
     /**
      * 一次 MGET 读取请求期需要的三项状态。
      *
+     * @param clientId 端标识，透传给业务 SPI
      * @param userId   用户 ID
      * @param familyId 会话族
      * @return 请求期状态
      */
-    public RequestAuthState loadRequestState(Long userId, String familyId) {
+    public RequestAuthState loadRequestState(String clientId, Long userId, String familyId) {
         List<String> values = redisTemplate.opsForValue().multiGet(List.of(
                 AuthRedisKeys.version(userId),
                 AuthRedisKeys.state(userId),
@@ -160,7 +162,7 @@ public class AuthStateService {
         String stateValue = actual.size() > 1 ? actual.get(1) : null;
         String revokedValue = actual.size() > 2 ? actual.get(2) : null;
         long version = versionValue == null ? getVersion(userId) : Long.parseLong(versionValue);
-        AuthState state = stateValue == null ? getState(userId) : readState(stateValue);
+        AuthState state = stateValue == null ? getState(clientId, userId) : readState(stateValue);
         return new RequestAuthState(version, state, revokedValue != null);
     }
 

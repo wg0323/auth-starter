@@ -84,7 +84,7 @@ public class AuthLoginService {
             auditBlocked(clientId, account, ip, ua);
             throw AuthException.rateLimited(decision.retryAfter());
         }
-        if (decision.captchaRequired()) {
+        if (properties.getCaptcha().isEnabled() && decision.captchaRequired()) {
             auditService.publish(AuthEvent.builder()
                     .eventType(AuthEventType.CAPTCHA_REQUIRED)
                     .result(AuthResult.SUCCESS)
@@ -103,7 +103,7 @@ public class AuthLoginService {
             if (principal == null || principal.userId() == null) {
                 throw AuthException.loginFailed();
             }
-            AuthState state = authStateProvider.load(principal.userId());
+            AuthState state = authStateProvider.load(clientId, principal.userId());
             if (state == null || !state.enabled()) {
                 throw AuthException.accountDisabled();
             }
@@ -207,7 +207,7 @@ public class AuthLoginService {
                 auditBlocked(clientId, account, ip, ua);
                 throw AuthException.rateLimited(outcome.retryAfter());
             }
-            if (outcome.captchaRequired()) {
+            if (properties.getCaptcha().isEnabled() && outcome.captchaRequired()) {
                 ex.withData("captchaRequired", true);
             }
         }

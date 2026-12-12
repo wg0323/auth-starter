@@ -23,6 +23,8 @@ app:
       - /api/web/auth/**
       - /api/mobile/auth/**
       - /api/admin/user/password
+    permit-paths:
+      - /api/pay/**
     cookie:
       secure: true
       same-site: Strict

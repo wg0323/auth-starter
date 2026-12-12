@@ -146,11 +146,18 @@ public class AuthAutoConfiguration {
         return new AuthEndpointRegistrar(handlerMapping, properties, applicationContext);
     }
 
+    /**
+     * 默认把 Long/long 序列化为字符串，避免雪花 ID 在 JS 端精度丢失；
+     * 存量项目可用 app.auth.long-to-string=false 关闭，认证响应的 user.id 已单独标注。
+     */
     @Bean
-    public Jackson2ObjectMapperBuilderCustomizer authLongToStringCustomizer() {
-        return builder -> builder
-                .serializerByType(Long.class, ToStringSerializer.instance)
-                .serializerByType(Long.TYPE, ToStringSerializer.instance);
+    public Jackson2ObjectMapperBuilderCustomizer authLongToStringCustomizer(AuthProperties properties) {
+        return builder -> {
+            if (properties.isLongToString()) {
+                builder.serializerByType(Long.class, ToStringSerializer.instance)
+                        .serializerByType(Long.TYPE, ToStringSerializer.instance);
+            }
+        };
     }
 
     /**

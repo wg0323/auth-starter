@@ -13,14 +13,21 @@ public class StubAuthStateProvider implements AuthStateProvider {
 
     private final Map<Long, AuthState> states = new HashMap<>();
 
+    private volatile String lastClientId;
+
     public StubAuthStateProvider() {
         states.put(4L, new AuthState(true, true));
         states.put(5L, AuthState.disabledState());
     }
 
     @Override
-    public AuthState load(Long userId) {
+    public AuthState load(String clientId, Long userId) {
+        this.lastClientId = clientId;
         return states.getOrDefault(userId, AuthState.enabledState());
+    }
+
+    public String lastClientId() {
+        return lastClientId;
     }
 
     public void set(Long userId, AuthState state) {
@@ -28,6 +35,7 @@ public class StubAuthStateProvider implements AuthStateProvider {
     }
 
     public void reset() {
+        lastClientId = null;
         states.clear();
         states.put(4L, new AuthState(true, true));
         states.put(5L, AuthState.disabledState());

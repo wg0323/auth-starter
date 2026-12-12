@@ -44,8 +44,14 @@ public class AuthProperties {
     /** 单用户单端最大活跃会话数。 */
     private int maxSessionsPerClient = 5;
 
+    /** 是否把 Long/long 全局序列化为字符串，存量项目可关闭。 */
+    private boolean longToString = true;
+
     /** 强制改密时仍可访问的路径前缀。 */
     private List<String> mustChangePasswordWhitelist = new ArrayList<>();
+
+    /** 额外放行的 Ant 路径，用于支付回调等业务公开接口。 */
+    private List<String> permitPaths = new ArrayList<>();
 
     /** 雪花 ID 的 workerId，多实例必须唯一。 */
     private int workerId;
@@ -60,6 +66,8 @@ public class AuthProperties {
     private Wechat wechat = new Wechat();
 
     private Cleanup cleanup = new Cleanup();
+
+    private Endpoints endpoints = new Endpoints();
 
     private Map<String, ClientProperties> clients = new LinkedHashMap<>();
 
@@ -125,6 +133,14 @@ public class AuthProperties {
     public static class Cleanup {
 
         /** 是否启用每日清理任务。 */
+        private boolean enabled = true;
+    }
+
+    @Getter
+    @Setter
+    public static class Endpoints {
+
+        /** 是否按 clients[].path 自动注册认证端点；业务自行实现时关闭。 */
         private boolean enabled = true;
     }
 }

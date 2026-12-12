@@ -74,7 +74,7 @@ public class AuthAttemptLimiter {
             }
             long accountCount = count(clientId, accountHash);
             long ipCount = countIp(clientId, ip);
-            boolean captchaRequired = accountCount >= captchaThreshold() || ipCount >= IP_CAPTCHA_THRESHOLD;
+            boolean captchaRequired = captchaRequired(accountCount, ipCount);
             return new AttemptDecision(false, captchaRequired, 0);
         } catch (DataAccessException ex) {
             degrade("登录限流检查", ex);
@@ -104,7 +104,7 @@ public class AuthAttemptLimiter {
                 redisTemplate.opsForValue().set(AuthRedisKeys.ipBlock(clientId, ip), "1", IP_BLOCK_DURATION);
                 return new FailureOutcome(false, IP_BLOCK_DURATION.getSeconds(), true);
             }
-            boolean captchaRequired = accountCount >= captchaThreshold() || ipCount >= IP_CAPTCHA_THRESHOLD;
+            boolean captchaRequired = captchaRequired(accountCount, ipCount);
             return new FailureOutcome(captchaRequired, 0, false);
         } catch (DataAccessException ex) {
             degrade("登录失败计数", ex);
@@ -203,6 +203,11 @@ public class AuthAttemptLimiter {
         }
         Long ttl = redisTemplate.getExpire(key, TimeUnit.SECONDS);
         return ttl == null || ttl < 0 ? 0 : ttl;
+    }
+
+    private boolean captchaRequired(long accountCount, long ipCount) {
+        return properties.getCaptcha().isEnabled()
+                && (accountCount >= captchaThreshold() || ipCount >= IP_CAPTCHA_THRESHOLD);
     }
 
     private int captchaThreshold() {

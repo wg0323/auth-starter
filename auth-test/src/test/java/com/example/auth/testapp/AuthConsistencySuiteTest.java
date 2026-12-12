@@ -1,5 +1,6 @@
 package com.example.auth.testapp;
 
+import com.example.auth.core.config.AuthPropertiesValidator;
 import com.example.auth.test.AuthConsistencyTestSupport;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.AfterAll;
@@ -8,6 +9,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.mock.env.MockEnvironment;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -16,10 +18,13 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 
 /**
@@ -106,6 +111,86 @@ class AuthConsistencySuiteTest extends AuthConsistencyTestSupport {
                 Map.of("id", id, "track", Map.of()));
         assertEquals(200, verify.getResponse().getStatus(), responseText(verify));
         assertFalse(json(verify).path("data").path("captchaTicket").asText().isBlank());
+    }
+
+    /**
+     * 前提：required-after-failures &lt; 30，且测试串行；否则同一 IP 的失败计数会先触发账号封禁。
+     * 共享 AuthProperties 在 finally 恢复，避免影响其他用例。
+     */
+    @Test
+    public void shouldNotRequireCaptchaWhenCaptchaDisabled() throws Exception {
+        Assumptions.assumeTrue(authProperties.getCaptcha().isEnabled(), "未启用滑块");
+        var admin = adminAccount();
+        try {
+            for (int i = 0; i < captchaThreshold(); i++) {
+                MvcResult failed = postJson(adminPath() + "/login", loginBody(admin, "bad", null));
+                assertEquals(HTTP_UNAUTHORIZED, failed.getResponse().getStatus(), responseText(failed));
+            }
+            authProperties.getCaptcha().setEnabled(false);
+            MvcResult result = postJson(adminPath() + "/login", loginBody(admin, admin.password(), null));
+            assertEquals(HTTP_OK, result.getResponse().getStatus(), responseText(result));
+        } finally {
+            authProperties.getCaptcha().setEnabled(true);
+        }
+    }
+
+    @Test
+    public void shouldAllowConfiguredPermitPathWithoutToken() throws Exception {
+        MvcResult result = perform(get("/api/pay/notify"));
+        assertEquals(HTTP_OK, result.getResponse().getStatus(), responseText(result));
+    }
+
+    @Test
+    public void shouldRejectPermitPathWithoutLeadingSlash() {
+        var properties = minimalProperties();
+        properties.setPermitPaths(List.of("api/pay/**"));
+        IllegalStateException exception = assertThrows(IllegalStateException.class,
+                () -> new AuthPropertiesValidator(properties, new MockEnvironment()).validate());
+        assertTrue(exception.getMessage().contains("permit-paths"), exception.getMessage());
+    }
+
+    @Test
+    public void shouldRejectPermitPathCoveringClientPath() {
+        var properties = minimalProperties();
+        properties.setPermitPaths(List.of("/api/admin/**"));
+        IllegalStateException exception = assertThrows(IllegalStateException.class,
+                () -> new AuthPropertiesValidator(properties, new MockEnvironment()).validate());
+        assertTrue(exception.getMessage().contains("permit-paths"), exception.getMessage());
+    }
+
+    @Test
+    public void shouldRejectPermitPathWithSurroundingWhitespace() {
+        var properties = minimalProperties();
+        properties.setPermitPaths(List.of("/api/pay/** "));
+        IllegalStateException exception = assertThrows(IllegalStateException.class,
+                () -> new AuthPropertiesValidator(properties, new MockEnvironment()).validate());
+        assertTrue(exception.getMessage().contains("首尾空白"), exception.getMessage());
+    }
+
+    @Test
+    public void shouldRejectPermitPathWithWildcardInsideClientPath() {
+        var properties = minimalProperties();
+        properties.setPermitPaths(List.of("/api/admin/*/info"));
+        IllegalStateException exception = assertThrows(IllegalStateException.class,
+                () -> new AuthPropertiesValidator(properties, new MockEnvironment()).validate());
+        assertTrue(exception.getMessage().contains("permit-paths"), exception.getMessage());
+    }
+
+    @Test
+    public void shouldRejectPermitPathWithSingleSegmentWildcard() {
+        var properties = minimalProperties();
+        properties.setPermitPaths(List.of("/api/admin/*"));
+        IllegalStateException exception = assertThrows(IllegalStateException.class,
+                () -> new AuthPropertiesValidator(properties, new MockEnvironment()).validate());
+        assertTrue(exception.getMessage().contains("permit-paths"), exception.getMessage());
+    }
+
+    @Test
+    public void shouldPassClientIdToStateProvider() {
+        StubAuthStateProvider provider = applicationContext.getBean(StubAuthStateProvider.class);
+        provider.reset();
+        login(appClientId(), appAccount(), newDeviceId("state"));
+        assertEquals(appClientId(), provider.lastClientId());
     }
 
     private static String env(String key, String defaultValue) {

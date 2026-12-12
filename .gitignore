@@ -50,6 +50,6 @@ logs/
 .env.*.local
 !.env.example
 
-# ---- 本地资料，不入库 ----
-/db/
-/docs/
+
+/db
+/docs

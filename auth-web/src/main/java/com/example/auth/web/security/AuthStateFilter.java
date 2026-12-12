@@ -57,7 +57,8 @@ public class AuthStateFilter extends OncePerRequestFilter {
         }
         AuthStateService.RequestAuthState state;
         try {
-            state = authStateService.loadRequestState(principal.userId(), principal.familyId());
+            state = authStateService.loadRequestState(principal.clientId(), principal.userId(),
+                    principal.familyId());
         } catch (DataAccessException ex) {
             logger.error("认证状态依赖不可用", ex);
             responseWriter.write(response, AuthErrorCode.DEPENDENCY_UNAVAILABLE);

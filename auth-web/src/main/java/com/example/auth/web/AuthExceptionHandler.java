@@ -6,6 +6,8 @@ import com.example.auth.core.error.AuthErrorCode;
 import com.example.auth.core.error.AuthException;
 import com.example.auth.web.model.ApiResponse;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
@@ -17,8 +19,11 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 /**
  * 认证端点异常统一为 JSON。
+ *
+ * <p>必须优先于业务全局兜底 advice，否则 {@link AuthException} 会被吞成 200。</p>
  */
 @Slf4j
+@Order(Ordered.HIGHEST_PRECEDENCE)
 @RestControllerAdvice(basePackageClasses = AuthAutoConfiguration.class)
 public class AuthExceptionHandler {
 
