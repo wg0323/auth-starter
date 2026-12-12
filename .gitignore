@@ -1,0 +1,52 @@
+# ---- Maven 构建产物 ----
+target/
+release.properties
+pom.xml.releaseBackup
+pom.xml.versionsBackup
+pom.xml.next
+pom.xml.tag
+dependency-reduced-pom.xml
+.flattened-pom.xml
+
+# ---- Java / JVM ----
+*.class
+*.hprof
+hs_err_pid*
+replay_pid*
+*.pid
+
+# ---- IDE ----
+.idea/
+*.iml
+*.ipr
+*.iws
+out/
+.classpath
+.project
+.settings/
+.factorypath
+.apt_generated/
+.springBeans
+.sts4-cache/
+# VS Code 本地配置（settings.json / launch.json 不入库）
+.vscode/
+.history/
+
+# ---- 操作系统 / 编辑器 ----
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.swp
+*.swo
+*~
+*.orig
+*.rej
+
+# ---- 日志与本地环境 ----
+*.log
+logs/
+.env
+.env.local
+.env.*.local
+!.env.example
+/db
