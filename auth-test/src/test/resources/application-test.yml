@@ -1,0 +1,99 @@
+spring:
+  datasource:
+    hikari:
+      maximum-pool-size: 12
+  data:
+    redis:
+      database: 15
+
+app:
+  auth:
+    issuer: auth-test
+    key-id: k1
+    secret: 0123456789abcdef0123456789abcdef
+    clock-skew: 0s
+    refresh-grace: 30s
+    max-sessions-per-client: 3
+    worker-id: 1
+    datacenter-id: 1
+    must-change-password-whitelist:
+      - /api/admin/auth/**
+      - /api/app/auth/**
+      - /api/merchant/auth/**
+      - /api/web/auth/**
+      - /api/mobile/auth/**
+      - /api/admin/user/password
+    cookie:
+      secure: true
+      same-site: Strict
+    captcha:
+      enabled: true
+      provider: slider
+      required-after-failures: 3
+      ticket-ttl: 2m
+      fail-open: false
+    wechat:
+      mock-enabled: false
+      app:
+        appid: wx-test
+        secret: wx-test-secret
+      merchant:
+        appid: wx-merchant
+        secret: wx-merchant-secret
+    cleanup:
+      enabled: false
+    clients:
+      admin:
+        path: /api/admin/auth
+        audience: admin
+        transport: cookie
+        grants: [password]
+        access-ttl: 30m
+        refresh-idle-ttl: 2h
+        refresh-absolute-ttl: 8h
+      app:
+        path: /api/app/auth
+        audience: app
+        transport: body
+        grants: [password, wechat_phone]
+        access-ttl: 30m
+        refresh-idle-ttl: 7d
+        refresh-absolute-ttl: 7d
+      merchant:
+        path: /api/merchant/auth
+        audience: merchant
+        transport: body
+        grants: [password]
+        access-ttl: 30m
+        refresh-idle-ttl: 7d
+        refresh-absolute-ttl: 7d
+      web:
+        path: /api/web/auth
+        audience: web
+        transport: cookie
+        grants: [password]
+        access-ttl: 30m
+        refresh-idle-ttl: 7d
+        refresh-absolute-ttl: 7d
+      mobile:
+        path: /api/mobile/auth
+        audience: mobile
+        transport: body
+        grants: [password]
+        access-ttl: 2s
+        refresh-idle-ttl: 7d
+        refresh-absolute-ttl: 7d
+
+logging:
+  level:
+    root: WARN
+    com.example.auth: INFO
+    org.springframework.security: WARN
+
+captcha:
+  prefix: tianai:test
+  init-default-resource: true
+  expire:
+    default: 120000
+  secondary:
+    enabled: false

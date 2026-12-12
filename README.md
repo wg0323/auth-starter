@@ -1,0 +1,459 @@
+# auth-starter
+
+> 一套面向多端（管理后台、小程序、Web、Android、uni-app）的统一认证 Spring Boot Starter，提供双 token、刷新轮换、单会话撤销、限流、滑块、审计与微信登录。
+
+## 📋 目录
+
+- [项目简介](#项目简介)
+- [技术栈](#技术栈)
+- [项目结构](#项目结构)
+- [环境要求](#环境要求)
+- [快速开始](#快速开始)
+- [配置说明](#配置说明)
+- [部署指南](#部署指南)
+- [API 文档](#api-文档)
+- [测试](#测试)
+- [设计偏差与边界](#设计偏差与边界)
+- [常见问题](#常见问题)
+
+## 项目简介
+
+业务项目只需要实现身份加载与账号状态两类 SPI，即可获得完整的登录、刷新、登出、会话管理、限流、滑块验证码、审计与微信登录能力，不必再各写一套拦截器、token 校验或登录流程。
+
+完整设计见 [docs/auth-standard.md](./docs/auth-standard.md)，本文只给出接入所需的实际操作步骤。
+
+### 核心功能
+
+- [x] access token（JWT，30 分钟）+ 不透明 refresh token（服务端 SHA-256 存储）
+- [x] refresh 一次性消费、轮换、30 秒宽限、重放检测与整族撤销
+- [x] 设备维度会话、单端会话上限、`/sessions` 查看与踢出
+- [x] 账号/IP 双维度登录限流，递增封禁，Redis 故障 fail-open + 审计
+- [x] 滑块验证码（tianai-captcha 1.5.6）与一次性登录票据
+- [x] `auth_version` 版本失效、强制改密 40302、停用即踢
+- [x] 异步审计（有界队列 + 丢弃策略）、手机号脱敏、`auth.audit.dropped` 指标
+- [x] 微信手机号、openid、密码绑定三种 grant，支持 dev/test Mock 隔离
+- [x] 每日会话/审计清理任务，多实例 Redis 抢锁
+
+## 技术栈
+
+| 分类 | 技术 | 版本 |
+| --- | --- | --- |
+| 运行环境 | JDK | 17 |
+| 框架 | Spring Boot | 3.5.16 |
+| 安全 | Spring Security | 6.5.11（BOM 托管） |
+| JWT | jjwt（api/impl/jackson） | 0.13.0 |
+| 持久化 | Spring JDBC + HikariCP | Boot BOM |
+| 数据库 | MySQL | 8.4 LTS（测试镜像 8.0） |
+| 缓存 | Spring Data Redis + Lettuce | Boot BOM，服务端 Redis 8.x |
+| 滑块 | tianai-captcha | 1.5.6 |
+| 文档注解 | swagger-annotations-jakarta | 2.2.56（optional） |
+| 测试 | JUnit 5 + Testcontainers | Boot BOM |
+
+## 项目结构
+
+```text
+auth-starter/
+├── pom.xml                  # 聚合父 POM，锁定 jjwt/tianai/swagger 版本
+├── db/auth.sql              # 三张表 DDL，人工执行
+├── docs/auth-standard.md    # 设计定稿
+├── auth-core/               # 配置、模型、SPI、token、会话、限流、审计、清理
+├── auth-web/                # Security 链、动态端点、Cookie、状态过滤器
+├── auth-wechat/             # 微信 HTTP 客户端与 Mock 客户端
+├── auth-test/               # 一致性测试支持包：AuthConsistencyTestSupport + tests classifier
+│   └── src/test/            # starter 参考套件：24 条基类用例 + 2 条滑块端点冒烟
+├── auth-core/src/test/      # 2 条权限缓存单测
+```
+
+## 环境要求
+
+- JDK 17
+- Maven 3.9+
+- MySQL 8.4（SQL 兼容 8.0）
+- Redis 8.x（`GETDEL` 要求 6.2+；生产建议 8.x）
+- 业务应用需为 Spring Boot 3.5.x + Spring MVC（Servlet）
+
+## 快速开始
+
+### 1. 建表
+
+```bash
+mysql -u root -p myapp < db/auth.sql
+```
+
+Windows PowerShell 不支持 `<` 输入重定向，可改用：
+
+```powershell
+cmd /c "mysql -u root -p myapp < db\auth.sql"
+```
+
+三张表由人手工执行，应用启动不会自动建表；脚本执行顺序见文件头注释。
+
+### 2. 加依赖
+
+```xml
+<dependency>
+    <groupId>com.example.auth</groupId>
+    <artifactId>auth-spring-boot-starter</artifactId>
+    <version>1.0.0</version>
+</dependency>
+
+<!-- 仅小程序项目需要 -->
+<dependency>
+    <groupId>com.example.auth</groupId>
+    <artifactId>auth-wechat</artifactId>
+    <version>1.0.0</version>
+</dependency>
+
+<!-- 一致性测试支持包，仅测试作用域 -->
+<dependency>
+    <groupId>com.example.auth</groupId>
+    <artifactId>auth-test</artifactId>
+    <version>1.0.0</version>
+    <classifier>tests</classifier>
+    <scope>test</scope>
+</dependency>
+
+<!-- 滑块由业务侧引入 -->
+<dependency>
+    <groupId>cloud.tianai.captcha</groupId>
+    <artifactId>tianai-captcha-springboot-starter</artifactId>
+    <version>1.5.6</version>
+</dependency>
+```
+
+先执行一次 `mvn install -Dmaven.test.skip=false` 把 starter 装进本地仓库，再在业务项目中引用。
+
+### 3. 写配置
+
+```yaml
+server:
+  forward-headers-strategy: framework
+
+app:
+  auth:
+    issuer: myapp
+    key-id: k1
+    secret: ${AUTH_SECRET}
+    clock-skew: 60s
+    refresh-grace: 30s
+    max-sessions-per-client: 5
+    worker-id: ${AUTH_WORKER_ID:0}
+    datacenter-id: ${AUTH_DATACENTER_ID:0}
+    must-change-password-whitelist:
+      - /api/admin/auth/**
+      - /api/admin/user/password
+      - /api/app/auth/**
+      - /api/merchant/auth/**
+      - /api/web/auth/**
+      - /api/mobile/auth/**
+    cookie:
+      secure: true
+      same-site: Strict
+    captcha:
+      enabled: true
+      required-after-failures: 3
+      ticket-ttl: 2m
+      fail-open: false
+    wechat:
+      mock-enabled: false
+      app:
+        appid: ${WX_APPID:}
+        secret: ${WX_APPSECRET:}
+      merchant:
+        appid: ${WX_MERCHANT_APPID:}
+        secret: ${WX_MERCHANT_SECRET:}
+    clients:
+      admin:
+        path: /api/admin/auth
+        audience: admin
+        transport: cookie
+        grants: [password]
+        access-ttl: 30m
+        refresh-idle-ttl: 2h
+        refresh-absolute-ttl: 8h
+      app:
+        path: /api/app/auth
+        audience: app
+        transport: body
+        grants: [wechat_phone]
+        access-ttl: 30m
+        refresh-idle-ttl: 7d
+        refresh-absolute-ttl: 7d
+      merchant:
+        path: /api/merchant/auth
+        audience: merchant
+        transport: body
+        grants: [password_wechat_bind, wechat_openid]
+        access-ttl: 30m
+        refresh-idle-ttl: 7d
+        refresh-absolute-ttl: 7d
+      web:
+        path: /api/web/auth
+        audience: web
+        transport: cookie
+        grants: [sms, password]
+        access-ttl: 30m
+        refresh-idle-ttl: 7d
+        refresh-absolute-ttl: 7d
+      mobile:
+        path: /api/mobile/auth
+        audience: mobile
+        transport: body
+        grants: [password, sms]
+        access-ttl: 30m
+        refresh-idle-ttl: 7d
+        refresh-absolute-ttl: 7d
+
+captcha:
+  prefix: auth:captcha:vendor
+  init-default-resource: true
+  expire:
+    default: 120000
+  secondary:
+    enabled: false
+```
+
+启动校验会拒绝这些配置：`secret` 不足 32 字节、`cookie.secure=false`、`captcha.fail-open=true`、重密钥只配一半、`refresh-grace` 不在 5~60 秒、prod 开启微信 Mock、白名单未覆盖任一 client 认证路径。
+
+### 4. 实现 SPI
+
+必需两个：
+
+```java
+@Component
+@RequiredArgsConstructor
+public class AdminPrincipalLoader implements PrincipalLoader {
+
+    private final SysUserMapper sysUserMapper;
+    private final PasswordEncoder passwordEncoder;
+
+    @Override
+    public AuthPrincipal load(LoginCommand command) {
+        if (command.grantType() != GrantType.PASSWORD) {
+            throw AuthException.unsupportedGrant();
+        }
+        SysUser user = sysUserMapper.selectByUsername(command.username());
+        if (user == null) {
+            // 与 matches 同量级的一次 BCrypt，保持耗时一致；不要用截断的 hash 常量。
+            passwordEncoder.encode(command.password());
+            throw AuthException.loginFailed();
+        }
+        if (!passwordEncoder.matches(command.password(), user.getPasswordHash())) {
+            throw AuthException.loginFailed();
+        }
+        return AuthPrincipal.of(user.getId(), user.getRealName());
+    }
+}
+```
+
+```java
+@Component
+@RequiredArgsConstructor
+public class AdminStateProvider implements AuthStateProvider {
+
+    private final SysUserMapper sysUserMapper;
+
+    @Override
+    public AuthState load(Long userId) {
+        SysUser user = sysUserMapper.selectById(userId);
+        if (user == null || !Integer.valueOf(1).equals(user.getStatus())) {
+            return AuthState.disabledState();
+        }
+        return new AuthState(true, Integer.valueOf(1).equals(user.getMustChangePassword()));
+    }
+}
+```
+
+`enabled` 与 `mustChangePassword` 必须一起返回，starter 会把两者写入 `auth:state:{uid}` 并缓存 60 秒。业务改密时必须同步更新自己的 `must_change_password` 标记（或等价字段），否则缓存过期后 SPI 仍会返回 true；`SessionService.onCredentialChanged` 负责递增版本、撤销其他会话、清缓存并把 `auth_user_state` 行置 0。
+
+可选三个：
+
+- `CaptchaVerifier`：调 `ImageCaptchaApplication.matching(id, new MatchParam(track))`，失败抛 `AuthException.captchaInvalid()`。
+- `AuthAuditSink`：不实现时默认写 `auth_audit_log`。
+- `PermissionProvider`：实现后权限码会按 `uid + auth_version` 缓存在 `auth:authz:{uid}:{ver}` 5 分钟，并注入到 SecurityContext，业务自行 `@EnableMethodSecurity` + `@PreAuthorize("hasAuthority('order:manage')")`。
+
+微信三个 grant 的身份解析约定：
+
+| grant | 业务 `PrincipalLoader` 收到的字段 | 业务职责 |
+| --- | --- | --- |
+| `password` | `username`、`password` | 查账号、BCrypt、统一 40104 |
+| `sms` | `username`、`smsCode` | 短信码存储、过期、一码一用 |
+| `wechat_phone` | `verifiedPhone` | 按手机号 upsert 会员 |
+| `password_wechat_bind` | `password`、`verifiedOpenid` | 校验密码并绑定 openid |
+| `wechat_openid` | `verifiedOpenid` | 按 openid 查绑定员工 |
+
+### 5. 启动
+
+```bash
+mvn spring-boot:run -Dspring-boot.run.profiles=dev
+```
+
+业务项目不要再定义覆盖 `/api/**` 的 `SecurityFilterChain`。starter 会装配一条 `securityMatcher("/api/**")` 的链，并按 `clients[].path` 与端根路径（如 `/api/admin/**`）绑定 `ROLE_CLIENT_<cid>`。
+
+## 配置说明
+
+| 配置项 | 说明 | 默认值 |
+| --- | --- | --- |
+| `app.auth.secret` | HS256 密钥，至少 32 字节，生产必须由环境变量注入 | 无 |
+| `app.auth.key-id` / `previous-*` | 当前与轮换期旧密钥，必须成对配置 | `k1` |
+| `app.auth.refresh-grace` | 并发刷新宽限，5~60 秒 | `30s` |
+| `app.auth.max-sessions-per-client` | 单用户单端最大会话数，超出踢最旧 | `5` |
+| `app.auth.clients.*.transport` | `cookie` 或 `body` | `body` |
+| `app.auth.clients.*.access-ttl` | access 有效期，最大 30 分钟 | `30m` |
+| `app.auth.clients.*.refresh-idle-ttl` | refresh 空闲有效期 | `7d` |
+| `app.auth.clients.*.refresh-absolute-ttl` | refresh 绝对有效期，轮换不延长 | `7d` |
+| `app.auth.cookie.secure` | 固定 `true`，配 `false` 启动失败 | `true` |
+| `app.auth.captcha.required-after-failures` | 第几次失败后要求滑块 | `3` |
+| `app.auth.wechat.mock-enabled` | 仅 dev/test 可为 `true` | `false` |
+| `app.auth.cleanup.enabled` | 是否启用每日清理任务 | `true` |
+| `app.auth.worker-id` / `datacenter-id` | 雪花 ID 实例号，多实例必须唯一（0~31） | `0` |
+| `spring.forward-headers-strategy` | 让 `getRemoteAddr()` 取代理后的真实 IP（Boot 配置键为 `server.forward-headers-strategy`） | 无 |
+
+完整参数表见 [docs/auth-standard.md 第 5、21 章](./docs/auth-standard.md)。
+
+## 部署指南
+
+在业务项目根目录打包：
+
+```bash
+mvn clean package -Dmaven.test.skip=true
+```
+
+对业务启动模块 `target/` 下的可执行 jar 执行：
+
+```bash
+java -jar <业务启动模块>.jar --spring.profiles.active=prod
+```
+
+nginx 同域反代要点：
+
+```nginx
+location /api/ {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_http_version 1.1;
+    proxy_set_header Host              $host;
+    proxy_set_header X-Forwarded-Host  $host;
+    proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+
+location / {
+    root /usr/share/nginx/html;
+    try_files $uri $uri/ /index.html;
+}
+```
+
+- 管理后台静态资源与 `/api` 必须同域；生产不要给 `/api` 开 CORS。
+- `__Secure-` Cookie 只在 HTTPS 或 `localhost` 下有效；开发用 Vite proxy，不要用内网 IP 直连 http。
+- Redis 使用独立实例或独立 database，`maxmemory-policy noeviction`，禁止公网访问。
+- 服务器开启 NTP/chrony；时钟漂移超过 60 秒会导致 token 误判。
+- MySQL 备份包含三张 auth 表；会话丢失只影响登录态。
+- 生产设置 `knife4j.production=true`，Actuator 不对外暴露。
+
+## API 文档
+
+路径前缀由 `clients[].path` 决定，默认如下：
+
+| 接口 | 方法 | 认证 |
+| --- | --- | --- |
+| `{path}/login` | POST | 无 |
+| `{path}/refresh` | POST | refresh（cookie 或 body） |
+| `{path}/logout` | POST | access（缺失时回退 refresh） |
+| `{path}/logout-all` | POST | access |
+| `{path}/sessions` | GET | access |
+| `{path}/sessions/{familyId}` | DELETE | access |
+| `{path}/captcha` | GET | 无 |
+| `{path}/captcha/verify` | POST | 无 |
+
+统一响应体 `{ code, message, data }`。常用业务码：
+
+| code | HTTP | 含义 |
+| --- | --- | --- |
+| 40100 | 401 | 未登录 |
+| 40101 | 401 | access 过期/版本失效 |
+| 40102 | 401 | 凭证非法 |
+| 40103 | 401 | 端不匹配 |
+| 40104 | 401 | 账号或密码错误 |
+| 40105 | 401 | 账号停用 |
+| 40107 | 401 | refresh 无效/过期/已撤销 |
+| 40109 | 409 | 刷新并发，300ms 后重试 |
+| 40110 | 401 | 会话已撤销/检测到重放 |
+| 40111 | 429 | 触发限流 |
+| 40112 | 428 | 必须完成滑块 |
+| 40113 | 400 | 滑块未通过 |
+| 40301 | 403 | 无权限/越权 |
+| 40302 | 403 | 必须先改密 |
+| 50301 | 503 | 认证依赖不可用 |
+
+starter 的 Controller 已带 `@Tag`/`@Operation`/`@ApiResponse` 与 DTO/VO 的 `@Schema`，接入 Knife4j 后会出现在业务项目的 `doc.html`。cookie 模式的刷新响应不返回 `refreshToken`，它只存在于 HttpOnly Cookie 中。
+
+## 测试
+
+```bash
+# 默认：Testcontainers（需 Docker）
+mvn clean test -Dmaven.test.skip=false
+
+# 已有本地 MySQL/Redis 时复用（本机实测命令）
+AUTH_TEST_LOCAL=true mvn clean test -pl auth-test -am -Dmaven.test.skip=false
+```
+
+本地模式可通过 `AUTH_TEST_MYSQL_URL`、`AUTH_TEST_MYSQL_USERNAME`、`AUTH_TEST_MYSQL_PASSWORD`、`AUTH_TEST_REDIS_HOST`、`AUTH_TEST_REDIS_PORT` 覆盖连接；默认连接 `localhost:3306/auth_test`（`createDatabaseIfNotExist=true`）与 `localhost:6379` 的 15 号库，测试前只清理 `auth:*` 键，不会动业务库和 tianai 资源键。
+
+`auth-test` 模块内置 26 条用例：24 条基类用例（覆盖第 16 章 25 个场景，刷新宽限与 cookie/body 设备差异合并验证）+ 2 条滑块端点冒烟；`auth-core` 另有 2 条权限缓存用例，共 28 条。
+
+业务项目继承 `AuthConsistencyTestSupport`，提供 `@SpringBootTest` 上下文、DataSource/Redis 容器与 `PrincipalLoader`/`AuthStateProvider`/`WeChatAuthClient` 桩即可运行 24 条用例。参考 `auth-test/src/test/java/com/example/auth/testapp/AuthConsistencySuiteTest.java`。默认测试账号为 `admin`/`appuser`/`mustchange`/`disabled`，密码 `p@ss`，用户 ID `1/2/4/5`；如测试数据不同，覆盖 `adminAccount()` 等方法。测试库需先执行 `db/auth.sql`（或由业务测试初始化器建表），基类在每个用例前清空三张 auth 表与 `auth:*` 键。
+
+覆盖范围：
+
+- 登录、统一失败码、停用账号、端角色隔离
+- 签名篡改、过期、刷新轮换与宽限、超期重放、并发刷新、设备不一致
+- 登出、全端登出、改密、会话上限、强制改密白名单
+- 三次失败后滑块、票据一次性、微信 code 一码一用
+- 跨端刷新、绝对过期、Cookie 属性、审计脱敏
+- 密钥轮换、Redis 宕机 503、prod Mock 启动失败
+- 滑块挑战生成、校验后签发票据
+
+Testcontainers 在受限 Docker 镜像源下通过 Surefire 注入 `ryuk.disabled=true`（见 `auth-test/pom.xml`），容器仍由 `@AfterAll` 正常停止；镜像使用本机已有的 `mysql:8.0` 与 `redis:8.6.3`。
+
+## 设计偏差与边界
+
+| 项 | 说明 |
+| --- | --- |
+| 微信客户端 | 采用 Spring `RestClient` 直连微信接口，未引入 WxJava，减少一个可选依赖；接口行为与文档一致 |
+| 滑块背景资源 | tianai 的 `init-default-resource` 只注册滑块模板与字体，starter 在没有任何 `SLIDER` 背景资源时自动注册内置 `META-INF/cut-image/resource/1.jpg`；业务注册后会跳过 |
+| cookie 模式刷新响应 | 不返回 `refreshToken`，避免破坏 HttpOnly 的初衷；文档示例中的通用刷新响应仅适用于 body 模式 |
+| `deviceId` | body 模式刷新必填且必须与会话行一致；cookie 模式由服务端取会话行，忽略请求值 |
+| 改密返回值 | `SessionService.onCredentialChanged` 返回当前会话的新 access token，业务可忽略并在下次 401 时静默刷新 |
+| 强制改密状态 | `AuthStateProvider` 返回的 `mustChangePassword` 是权威来源；业务改密时需同步自己的账号标记，starter 的 `onCredentialChanged` 负责递增版本、清缓存并把自己的状态行置 0 |
+| 测试数据库 | Testcontainers 使用 MySQL 8.0 镜像（本机可离线复用），生产目标仍为 8.4 LTS；SQL 两者兼容 |
+| 权限缓存 | `PermissionProvider` 存在时才装配；权限以字符串 authority 注入，业务自行开启方法级安全 |
+| 日志配置 | 不提供 `logback-spring.xml`，避免库覆盖业务日志；统一 SLF4J，由业务应用配置输出 |
+| Service 分层 | 本库是基础设施组件，按 `config/session/ratelimit/audit` 组织，不存在业务域 `service` 接口+实现；业务项目仍按团队规范分层 |
+| 模块布局 | 本仓库是 starter 库，按 `auth-core/auth-web/auth-wechat/auth-test` 分模块，不套用业务工程的 `{app}-parent` 骨架 |
+| 测试跳过 | 仓库自身固定 `maven.test.skip=false`；业务项目保持默认 `true`，用 `mvn test -Dmaven.test.skip=false` 显式跑测试 |
+
+## 常见问题
+
+**Q：登录成功但后续接口 401？**
+A：先确认请求带了 `Authorization: Bearer`；再检查 `auth:ver:{uid}` 是否被业务改密/停用逻辑删除、服务器时钟是否漂移；版本不匹配返回 40101，客户端应静默刷新一次。
+
+**Q：Cookie 没写入？**
+A：`__Secure-` 前缀要求 HTTPS 或 `localhost`；内网 IP + http 会被浏览器丢弃。确认同域、`Path` 与 client path 一致、没有跨域。
+
+**Q：刷新 401 后无限循环？**
+A：登录、刷新、登出接口必须排除在业务的前端刷新拦截器之外；`/refresh` 自身 401 不得再触发刷新。
+
+**Q：改密页也返回 40302？**
+A：把业务改密接口加入 `must-change-password-whitelist`；启动校验会拦住未覆盖 client 认证路径的配置。
+
+**Q：频繁 409（40109）？**
+A：宽限缓存未命中或 Redis 淘汰；确认 `auth:grace:*` 的 TTL 与 `refresh-grace` 一致，客户端按 300ms 退避最多重试 3 次。
+
+**Q：发布后全员掉线？**
+A：换了签名密钥但没配 previous；Redis 被清空；清理任务误删。轮换期新旧密钥重叠至少 1 小时，Redis 使用 `noeviction`。
+
+**Q：本机 `mvn test` 卡在拉 ryuk？**
+A：`auth-test/pom.xml` 已为测试 JVM 注入 `ryuk.disabled=true`；如果仍被镜像源拦截，改用 `AUTH_TEST_LOCAL=true` 复用本地容器。
+
+**Q：生产还能 Mock 登录吗？**
+A：不能。`prod` 下 `mock-enabled=true` 启动即失败，且 Mock 客户端只在 `dev`/`test` 注册。

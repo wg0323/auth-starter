@@ -1,0 +1,23 @@
+package com.example.auth.core.audit;
+
+/**
+ * 审计事件类型。
+ */
+public enum AuthEventType {
+
+    LOGIN_SUCCESS,
+    LOGIN_FAIL,
+    CAPTCHA_REQUIRED,
+    CAPTCHA_FAIL,
+    LOGIN_BLOCKED,
+    REFRESH_SUCCESS,
+    REFRESH_INVALID,
+    REFRESH_REUSE,
+    LOGOUT,
+    LOGOUT_ALL,
+    SESSION_REVOKE,
+    PASSWORD_CHANGE,
+    ACCOUNT_DISABLE,
+    MOCK_LOGIN_BLOCKED,
+    RATE_LIMIT_DEGRADED
+}
