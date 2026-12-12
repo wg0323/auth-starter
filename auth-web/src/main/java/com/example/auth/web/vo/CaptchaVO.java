@@ -25,5 +25,5 @@ public record CaptchaVO(
         @Schema(description = "背景图高") Integer backgroundImageHeight,
         @Schema(description = "滑块图宽") Integer templateImageWidth,
         @Schema(description = "滑块图高") Integer templateImageHeight,
-        @Schema(description = "有效期（秒）", example = "120") long expiresIn) {
+        @Schema(description = "有效期（秒）", example = "120") int expiresIn) {
 }

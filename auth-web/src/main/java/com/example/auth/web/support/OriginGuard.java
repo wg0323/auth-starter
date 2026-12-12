@@ -49,13 +49,27 @@ public class OriginGuard {
             if (!StringUtils.hasText(requestHost)) {
                 requestHost = request.getServerName();
             }
-            int comma = requestHost.indexOf(',');
-            if (comma > -1) {
-                requestHost = requestHost.substring(0, comma);
-            }
-            return host.equalsIgnoreCase(requestHost.trim());
+            return host.equalsIgnoreCase(hostOnly(requestHost));
         } catch (IllegalArgumentException ex) {
             return false;
         }
+    }
+
+    private String hostOnly(String value) {
+        String host = value;
+        int comma = host.indexOf(',');
+        if (comma > -1) {
+            host = host.substring(0, comma);
+        }
+        host = host.trim();
+        if (host.startsWith("[")) {
+            int close = host.indexOf(']');
+            return close > -1 ? host.substring(0, close + 1) : host;
+        }
+        int colon = host.lastIndexOf(':');
+        if (colon > -1 && host.indexOf(':') == colon) {
+            return host.substring(0, colon);
+        }
+        return host;
     }
 }

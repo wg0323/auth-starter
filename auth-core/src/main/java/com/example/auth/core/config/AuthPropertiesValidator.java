@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 
 import com.example.auth.core.util.AuthPathUtils;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.InitializingBean;
 import org.springframework.core.env.Environment;
 import org.springframework.util.StringUtils;
@@ -13,6 +14,7 @@ import org.springframework.util.StringUtils;
 /**
  * 启动校验：配置不合法直接失败，不允许带病运行。
  */
+@Slf4j
 public class AuthPropertiesValidator implements InitializingBean {
 
     private static final int MIN_SECRET_BYTES = 32;
@@ -64,6 +66,10 @@ public class AuthPropertiesValidator implements InitializingBean {
         validatePermitPaths();
         if (properties.isProd(environment)) {
             require(!properties.getWechat().isMockEnabled(), "prod 下不允许开启微信 Mock 登录");
+            if (properties.getWorkerId() == 0 && properties.getDatacenterId() == 0) {
+                log.warn("prod 下 worker-id 与 datacenter-id 均为 0；多实例部署会生成重复雪花 ID，"
+                        + "请为每个实例注入唯一值");
+            }
         }
     }
 
@@ -89,8 +95,12 @@ public class AuthPropertiesValidator implements InitializingBean {
             require(client != null, "client " + clientId + " 配置不能为空");
             require(StringUtils.hasText(client.getPath()) && client.getPath().startsWith("/"),
                     "client " + clientId + " 的 path 必须以 / 开头");
-            require(client.getGrants() != null && !client.getGrants().isEmpty(),
-                    "client " + clientId + " 的 grants 不能为空");
+            require(client.getGrants() != null,
+                    "client " + clientId + " 的 grants 不能为 null；外部登录专用端请配置 grants: []");
+            if (client.getGrants().isEmpty()) {
+                log.warn("client {} 未配置内置 grant，/login 将拒绝所有内置登录；仅 loginVerified 等外部流程可用",
+                        clientId);
+            }
             require(client.getAccessTtl() != null && !client.getAccessTtl().isNegative()
                             && !client.getAccessTtl().isZero()
                             && client.getAccessTtl().compareTo(MAX_ACCESS_TTL) <= 0,

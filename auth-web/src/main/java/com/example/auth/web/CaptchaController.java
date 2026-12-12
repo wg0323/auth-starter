@@ -83,8 +83,8 @@ public class CaptchaController {
             throw AuthException.dependencyUnavailable();
         }
         ImageCaptchaVO vo = result.getData();
-        long expiresIn = environment.getProperty("captcha.expire.default", Long.class,
-                DEFAULT_CAPTCHA_EXPIRE_MILLIS) / 1000;
+        int expiresIn = Math.toIntExact(environment.getProperty("captcha.expire.default", Long.class,
+                DEFAULT_CAPTCHA_EXPIRE_MILLIS) / 1000);
         return ApiResponse.ok(new CaptchaVO(vo.getId(), vo.getType(), vo.getBackgroundImage(),
                 vo.getTemplateImage(), vo.getBackgroundImageWidth(), vo.getBackgroundImageHeight(),
                 vo.getTemplateImageWidth(), vo.getTemplateImageHeight(), expiresIn));
@@ -115,6 +115,7 @@ public class CaptchaController {
             throw ex;
         }
         String ticket = captchaTicketService.issue(clientId);
-        return ApiResponse.ok(new CaptchaTicketVO(ticket, properties.getCaptcha().getTicketTtl().toSeconds()));
+        return ApiResponse.ok(new CaptchaTicketVO(ticket,
+                Math.toIntExact(properties.getCaptcha().getTicketTtl().toSeconds())));
     }
 }

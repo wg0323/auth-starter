@@ -307,6 +307,7 @@ mvn spring-boot:run -Dspring-boot.run.profiles=dev
 | `app.auth.long-to-string` | 是否全局把 `Long`/`long` 序列化为字符串；存量项目可关闭 | `true` |
 | `app.auth.permit-paths` | 额外放行的路径模式，**只用于无身份依赖的回调**；启动校验会拒绝覆盖 client 受保护路径的模式，禁止指向 client 根下的业务接口 | 空 |
 | `app.auth.endpoints.enabled` | 是否按 `clients[].path` 自动注册认证端点；保留旧 Controller 时设 `false`，此时若 `captcha.enabled=true` 需自行提供 `/captcha` 端点 | `true` |
+| `app.auth.clients.*.grants` | 内置登录方式；外部登录专用端可配 `[]`，此时 `/login` 拒绝所有内置 grant | 按端配置，可为空 |
 | `app.auth.clients.*.transport` | `cookie` 或 `body` | `body` |
 | `app.auth.clients.*.access-ttl` | access 有效期，最大 30 分钟 | `30m` |
 | `app.auth.clients.*.refresh-idle-ttl` | refresh 空闲有效期 | `7d` |
@@ -316,7 +317,7 @@ mvn spring-boot:run -Dspring-boot.run.profiles=dev
 | `app.auth.captcha.required-after-failures` | 第几次失败后要求滑块 | `3` |
 | `app.auth.wechat.mock-enabled` | 仅 dev/test 可为 `true` | `false` |
 | `app.auth.cleanup.enabled` | 是否启用每日清理任务 | `true` |
-| `app.auth.worker-id` / `datacenter-id` | 雪花 ID 实例号，多实例必须唯一（0~31） | `0` |
+| `app.auth.worker-id` / `datacenter-id` | 雪花 ID 实例号，多实例必须唯一（0~31）；prod 下均为 0 启动会 WARN | `0` |
 | `server.forward-headers-strategy` | 让 `getRemoteAddr()` 取代理后的真实 IP（Boot 配置键） | 无 |
 
 完整参数表见 [docs/auth-standard.md 第 5、21 章](./docs/auth-standard.md)。
@@ -361,6 +362,19 @@ location / {
 - 服务器开启 NTP/chrony；时钟漂移超过 60 秒会导致 token 误判。
 - MySQL 备份包含三张 auth 表；会话丢失只影响登录态。
 - 生产设置 `knife4j.production=true`，Actuator 不对外暴露。
+
+## 存量项目迁移
+
+替换旧认证时按以下顺序执行，避免两条 Security 链或新旧端点并存：
+
+1. **准备**：重新 `mvn install` 本 starter 并确认本地仓库 jar 时间戳；执行 `db/auth.sql` 建三张表；记录旧项目测试、前端构建、客户端打包的基线结果。
+2. **后端一次性替换（同一提交）**：删除业务覆盖 `/api/**` 的 `SecurityFilterChain`、JWT 过滤器/provider、旧 `TokenService`、旧登录/刷新/登出 Controller 与同名 `app.auth` 配置；实现 `PrincipalLoader`、`AuthStateProvider`，加依赖与 `app.auth.clients` 配置。旧端点与新端点必须同步删除/改路径，否则启动期 `Ambiguous mapping`。
+3. **自定义登录**：扫码、SSO 等 starter 未内置的流程不要直接调 `SessionService.login`，改用 `AuthLoginService.loginVerified(...)`；它会校验 `AuthStateProvider` 并写 `LOGIN_SUCCESS` 审计，但不做限流/滑块，也不校验 `clients[].grants`，调用方需自行保证票据 TTL、secret、防重放与端授权。需要账号归因时使用带 `account` 参数的重载，starter 会脱敏后写入 `accountMask`；停用账号返回 40105。外部登录专用端应把 `clients[].grants` 配成 `[]`，`/login` 会拒绝所有内置 grant；`PrincipalLoader` 仍应按 `clientId` 做身份源隔离。
+4. **异常**：业务 Controller 抛出的 `AuthException` 不会被 starter 的认证 advice 接管，需在业务全局 advice 中转成项目统一响应；starter 的 advice 只覆盖认证端点。
+5. **客户端**：access 只放内存；cookie 模式只保存 HttpOnly refresh Cookie；body 模式刷新必须带 `deviceId`；登录、刷新、登出接口排除前端刷新拦截器。
+6. **验收**：业务测试继承 `auth-test` 的 `AuthConsistencyTestSupport` 跑 24 条基类用例；测试库先建三张 auth 表；重点覆盖停用账号、端隔离、刷新重放、并发刷新、限流、滑块与越权踢会话。
+
+更完整的边界说明见 `docs/auth-standard.md` 19.15/19.16；`docs/` 不纳入版本库（`.gitignore` 已忽略），迁移清单以本 README 为准。
 
 ## API 文档
 
@@ -411,7 +425,7 @@ AUTH_TEST_LOCAL=true mvn clean test -pl auth-test -am -Dmaven.test.skip=false
 
 本地模式可通过 `AUTH_TEST_MYSQL_URL`、`AUTH_TEST_MYSQL_USERNAME`、`AUTH_TEST_MYSQL_PASSWORD`、`AUTH_TEST_REDIS_HOST`、`AUTH_TEST_REDIS_PORT` 覆盖连接；默认连接 `localhost:3306/auth_test`（`createDatabaseIfNotExist=true`）与 `localhost:6379` 的 15 号库，测试前只清理 `auth:*` 键，不会动业务库和 tianai 资源键。
 
-`auth-test` 模块共 37 条用例：24 条基类用例（覆盖第 16 章 25 个场景，刷新宽限与 cookie/body 设备差异合并验证）+ 2 条滑块端点冒烟 + 1 条关闭滑块回归 + 1 条 `user.id` 序列化 + 6 条 permit-path + 1 条状态 SPI 透传 `clientId` + 2 条端点注册器；`auth-core` 另有 2 条权限缓存用例，共 39 条。
+`auth-test` 模块共 38 条用例：24 条基类用例（覆盖第 16 章 25 个场景，刷新宽限与 cookie/body 设备差异合并验证）+ 2 条滑块端点冒烟 + 1 条关闭滑块回归 + 1 条 `user.id` 序列化 + 6 条 permit-path + 1 条状态 SPI 透传 `clientId` + 2 条端点注册器 + 1 条业务 advice 边界；`auth-core` 另有 10 条（2 条权限缓存 + 6 条受控登录 + 2 条配置校验），`auth-web` 另有 7 条同源校验用例与 2 条滑块 VO 序列化用例，共 57 条。
 
 业务项目继承 `AuthConsistencyTestSupport`，提供 `@SpringBootTest` 上下文、DataSource/Redis 容器与 `PrincipalLoader`/`AuthStateProvider`/`WeChatAuthClient` 桩即可运行 24 条用例。参考 `auth-test/src/test/java/com/example/auth/testapp/AuthConsistencySuiteTest.java`。默认测试账号为 `admin`/`appuser`/`mustchange`/`disabled`，密码 `p@ss`，用户 ID `1/2/4/5`；如测试数据不同，覆盖 `adminAccount()` 等方法。测试库需先执行 `db/auth.sql`（或由业务测试初始化器建表），基类在每个用例前清空三张 auth 表与 `auth:*` 键。
 
@@ -449,6 +463,9 @@ Testcontainers 在受限 Docker 镜像源下通过 Surefire 注入 `ryuk.disable
 
 **Q：登录成功但后续接口 401？**
 A：先确认请求带了 `Authorization: Bearer`；再检查 `auth:ver:{uid}` 是否被业务改密/停用逻辑删除、服务器时钟是否漂移；版本不匹配返回 40101，客户端应静默刷新一次。
+
+**Q：业务接口抛 `AuthException` 为什么变成 500 / 50000？**
+A：starter 的 `AuthExceptionHandler` 只覆盖认证端点包，业务 Controller 调用 `SessionService` / `AuthLoginService` 抛出的异常需由业务全局 advice 转换：用 `errorCode.getHttpStatus()` 与 `getCode()` 组装统一响应，有 `retryAfterSeconds` 时补 `Retry-After`。可参考 `auth-test/src/test/java/com/example/auth/testapp/TestAuthExceptionAdvice.java`。
 
 **Q：启动报 `Ambiguous mapping`？**
 A：旧 Controller 占用了 `{clients[].path}/login`、`/refresh` 或 `/logout`。删除旧映射，或设 `app.auth.endpoints.enabled=false` 由业务自行实现认证端点；异常信息会给出冲突的 HTTP 方法与路径。注意带 `consumes/produces` 的旧映射可能不报 Ambiguous 而静默胜出，迁移时仍应删除旧映射；关闭端点注册只解决路径/报文形状，不改变 refresh 凭证模型，Cookie 写入、`OriginGuard`、审计、限流需业务自行保证；若 `captcha.enabled=true` 还需自行提供 `/captcha` 与 `/captcha/verify`，否则连续失败后会 40112。

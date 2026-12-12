@@ -103,28 +103,79 @@ public class AuthLoginService {
             if (principal == null || principal.userId() == null) {
                 throw AuthException.loginFailed();
             }
-            AuthState state = authStateProvider.load(clientId, principal.userId());
-            if (state == null || !state.enabled()) {
-                throw AuthException.accountDisabled();
-            }
-            authStateService.ensureState(principal.userId(), state);
-            AuthTokens tokens = sessionService.login(principal.userId(), clientId, data.deviceId(), ip, ua);
+            LoginResult result = establishSession(principal, clientId, data.deviceId(), ip, ua,
+                    AuthMaskUtils.maskAccount(accountMaskValue(command, account)));
             limiter.onSuccess(clientId, account);
-            auditService.publish(AuthEvent.builder()
-                    .eventType(AuthEventType.LOGIN_SUCCESS)
-                    .result(AuthResult.SUCCESS)
-                    .clientId(clientId)
-                    .userId(principal.userId())
-                    .accountMask(AuthMaskUtils.maskAccount(accountMaskValue(command, account)))
-                    .ip(ip)
-                    .userAgent(ua)
-                    .deviceId(data.deviceId())
-                    .build());
-            return new LoginResult(tokens, principal.userId(), principal.displayName(), clientId);
+            return result;
         } catch (AuthException ex) {
             handleFailure(ex, clientId, account, ip, ua);
             throw ex;
         }
+    }
+
+    /**
+     * 已完成外部认证后的登录，不写账号标识；需要审计归因时使用带 account 的重载。
+     *
+     * @param principal 已认证主体，userId 必填
+     * @param clientId  端标识
+     * @param deviceId  设备标识，cookie 模式传 null
+     * @param ip        来源 IP
+     * @param userAgent UA
+     * @return 登录结果
+     */
+    public LoginResult loginVerified(AuthPrincipal principal, String clientId, String deviceId,
+                                     String ip, String userAgent) {
+        return loginVerified(principal, clientId, deviceId, ip, userAgent, null);
+    }
+
+    /**
+     * 已完成外部认证后的登录：校验账号状态、建会话并写审计。
+     *
+     * <p>不做限流与滑块校验，也不校验 clients[].grants；调用方必须自行完成凭证校验、
+     * 防重放与端授权。仅用于扫码、SSO 等 starter 未内置 grant 的受控流程。</p>
+     *
+     * @param principal 已认证主体，userId 必填
+     * @param clientId  端标识
+     * @param deviceId  设备标识，cookie 模式传 null
+     * @param ip        来源 IP
+     * @param userAgent UA
+     * @param account   账号标识，用于审计脱敏，可为 null
+     * @return 登录结果
+     */
+    public LoginResult loginVerified(AuthPrincipal principal, String clientId, String deviceId,
+                                     String ip, String userAgent, String account) {
+        if (principal == null || principal.userId() == null) {
+            throw AuthException.loginFailed();
+        }
+        if (clientId == null || !properties.getClients().containsKey(clientId)) {
+            throw AuthException.clientMismatch();
+        }
+        if (principal.clientId() != null && !principal.clientId().equals(clientId)) {
+            throw AuthException.clientMismatch();
+        }
+        return establishSession(principal, clientId, deviceId, ip, userAgent,
+                AuthMaskUtils.maskAccount(account));
+    }
+
+    private LoginResult establishSession(AuthPrincipal principal, String clientId, String deviceId,
+                                         String ip, String userAgent, String accountMask) {
+        AuthState state = authStateProvider.load(clientId, principal.userId());
+        if (state == null || !state.enabled()) {
+            throw AuthException.accountDisabled();
+        }
+        authStateService.ensureState(principal.userId(), state);
+        AuthTokens tokens = sessionService.login(principal.userId(), clientId, deviceId, ip, userAgent);
+        auditService.publish(AuthEvent.builder()
+                .eventType(AuthEventType.LOGIN_SUCCESS)
+                .result(AuthResult.SUCCESS)
+                .clientId(clientId)
+                .userId(principal.userId())
+                .accountMask(accountMask)
+                .ip(ip)
+                .userAgent(userAgent)
+                .deviceId(deviceId)
+                .build());
+        return new LoginResult(tokens, principal.userId(), principal.displayName(), clientId);
     }
 
     private LoginCommand buildCommand(LoginRequestData data, GrantType grant, String clientId, String ip, String ua) {

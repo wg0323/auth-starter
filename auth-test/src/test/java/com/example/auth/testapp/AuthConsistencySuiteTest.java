@@ -193,6 +193,13 @@ class AuthConsistencySuiteTest extends AuthConsistencyTestSupport {
         assertEquals(appClientId(), provider.lastClientId());
     }
 
+    @Test
+    void shouldLetBusinessAdviceHandleAuthExceptionFromBusinessController() throws Exception {
+        MvcResult result = mockMvc.perform(get("/api/pay/auth-error")).andReturn();
+        assertEquals(HTTP_OK, result.getResponse().getStatus());
+        assertEquals(99999, json(result).path("code").asInt());
+    }
+
     private static String env(String key, String defaultValue) {
         String value = System.getenv(key);
         return value == null || value.isBlank() ? defaultValue : value;

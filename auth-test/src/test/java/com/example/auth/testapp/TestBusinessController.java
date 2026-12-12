@@ -1,5 +1,6 @@
 package com.example.auth.testapp;
 
+import com.example.auth.core.error.AuthException;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -28,5 +29,10 @@ public class TestBusinessController {
     @GetMapping("/api/pay/notify")
     public String payNotify() {
         return "pay-notify";
+    }
+
+    @GetMapping("/api/pay/auth-error")
+    public String authError() {
+        throw AuthException.forbidden();
     }
 }
