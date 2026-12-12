@@ -49,4 +49,3 @@ logs/
 .env.local
 .env.*.local
 !.env.example
-/db
