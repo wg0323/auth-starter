@@ -24,6 +24,7 @@ import com.example.auth.web.support.OriginGuard;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.jackson.Jackson2ObjectMapperBuilderCustomizer;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
@@ -48,6 +49,8 @@ import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandl
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 @Import(AuthSecurityConfiguration.class)
 public class AuthAutoConfiguration {
+
+    private static final String REQUEST_MAPPING_HANDLER_MAPPING = "requestMappingHandlerMapping";
 
     @Bean
     @ConditionalOnMissingBean
@@ -142,9 +145,10 @@ public class AuthAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    public AuthEndpointRegistrar authEndpointRegistrar(RequestMappingHandlerMapping handlerMapping,
-                                                       AuthProperties properties,
-                                                       ApplicationContext applicationContext) {
+    public AuthEndpointRegistrar authEndpointRegistrar(
+            @Qualifier(REQUEST_MAPPING_HANDLER_MAPPING) RequestMappingHandlerMapping handlerMapping,
+            AuthProperties properties,
+            ApplicationContext applicationContext) {
         return new AuthEndpointRegistrar(handlerMapping, properties, applicationContext);
     }
 

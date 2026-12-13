@@ -35,6 +35,7 @@ import org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.core.env.Environment;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -71,10 +72,15 @@ public class AuthCoreAutoConfiguration {
         return new AccessTokenIssuer(properties, authClock);
     }
 
+    /**
+     * AuthStateProvider 常依赖业务 Service，业务 Service 又可能依赖 SessionService；
+     * 用延迟代理断开 AuthStateService -> AuthStateProvider -> ... -> SessionService -> AuthStateService 的构造环。
+     */
     @Bean
     @ConditionalOnMissingBean
     public AuthStateService authStateService(JdbcTemplate jdbcTemplate, StringRedisTemplate redisTemplate,
-                                             ObjectMapper objectMapper, AuthStateProvider authStateProvider) {
+                                             ObjectMapper objectMapper,
+                                             @Lazy AuthStateProvider authStateProvider) {
         return new AuthStateService(jdbcTemplate, redisTemplate, objectMapper, authStateProvider);
     }
 

@@ -9,12 +9,15 @@ import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.mock.env.MockEnvironment;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.utility.DockerImageName;
@@ -26,6 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
@@ -35,8 +39,20 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 @SpringBootTest(classes = AuthTestApplication.class)
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
-@Import(TestStubConfiguration.class)
+@Import({TestStubConfiguration.class, AuthConsistencySuiteTest.ExtraMappingConfig.class})
 class AuthConsistencySuiteTest extends AuthConsistencyTestSupport {
+
+    /**
+     * 模拟 actuator/springdoc 额外注册的 RequestMappingHandlerMapping，验证 starter 用限定符取标准 Bean。
+     */
+    @TestConfiguration(proxyBeanMethods = false)
+    static class ExtraMappingConfig {
+
+        @Bean
+        RequestMappingHandlerMapping controllerEndpointHandlerMapping() {
+            return mock(RequestMappingHandlerMapping.class);
+        }
+    }
 
     private static final boolean USE_LOCAL = Boolean.parseBoolean(env("AUTH_TEST_LOCAL", "false"));
 

@@ -34,6 +34,12 @@
 - [x] 微信手机号、openid、密码绑定三种 grant，支持 dev/test Mock 隔离
 - [x] 每日会话/审计清理任务，多实例 Redis 抢锁
 
+### 1.1.1 变更
+
+- `AuthEndpointRegistrar` 改为按 `requestMappingHandlerMapping` 限定符注入，兼容 actuator/springdoc 额外注册的 `RequestMappingHandlerMapping`。
+- `AuthStateService` 延迟注入 `AuthStateProvider`，断开业务 provider → `AppUserService` → `SessionService` 的构造环。
+- 新增多 Mapping Bean 与 SPI 构造环的启动回归用例，全仓 76 条。
+
 ### 1.1.0 变更
 
 - 新增 `app.auth.permit-get-paths`：公共读接口只放行 GET/HEAD，可位于 client 根路径下；`permit-paths` 继续只用于无身份回调。
@@ -103,7 +109,7 @@ cmd /c "mysql -u root -p myapp < db\auth.sql"
 <dependency>
     <groupId>com.example.auth</groupId>
     <artifactId>auth-web</artifactId>
-    <version>1.1.0</version>
+    <version>1.1.1</version>
 </dependency>
 <!-- auth-web 传递 auth-core，业务侧不需要单独引 auth-core -->
 
@@ -111,14 +117,14 @@ cmd /c "mysql -u root -p myapp < db\auth.sql"
 <dependency>
     <groupId>com.example.auth</groupId>
     <artifactId>auth-wechat</artifactId>
-    <version>1.1.0</version>
+    <version>1.1.1</version>
 </dependency>
 
 <!-- 一致性测试支持包，仅测试作用域 -->
 <dependency>
     <groupId>com.example.auth</groupId>
     <artifactId>auth-test</artifactId>
-    <version>1.1.0</version>
+    <version>1.1.1</version>
     <classifier>tests</classifier>
     <scope>test</scope>
 </dependency>
@@ -300,6 +306,8 @@ public class AdminStateProvider implements AuthStateProvider {
 | `password_wechat_bind` | `password`、`verifiedOpenid` | 校验密码并绑定 openid |
 | `wechat_openid` | `verifiedOpenid` | 按 openid 查绑定员工 |
 
+微信 code 在换取 openid/手机号之前就写入 Redis，一旦提交即视为消费；微信接口超时或 50301 后，用同一个 code 重试会返回 40106，客户端需要重新 `wx.login`。
+
 ### 5. 启动
 
 ```bash
@@ -439,7 +447,9 @@ AUTH_TEST_LOCAL=true mvn clean test -pl auth-test -am -Dmaven.test.skip=false
 
 本地模式可通过 `AUTH_TEST_MYSQL_URL`、`AUTH_TEST_MYSQL_USERNAME`、`AUTH_TEST_MYSQL_PASSWORD`、`AUTH_TEST_REDIS_HOST`、`AUTH_TEST_REDIS_PORT` 覆盖连接；默认连接 `localhost:3306/auth_test`（`createDatabaseIfNotExist=true`）与 `localhost:6379` 的 15 号库，测试前只清理 `auth:*` 键，不会动业务库和 tianai 资源键。
 
-`auth-test` 模块包含基类一致性用例（覆盖第 16 章 25 个场景，刷新宽限与 cookie/body 设备差异合并验证）+ 滑块端点冒烟 + 关闭滑块回归 + `user.id` 序列化 + permit-path 与 permit-get-path + 跨端 token 拦截 + body 登录 deviceId + grant 缺参 + 状态 SPI 透传 `clientId` + 端点注册器 + 业务 advice 边界；`auth-core` 另有权限缓存、受控登录、配置校验、微信 Bean 装配等单测，`auth-web` 另有同源校验、滑块 VO 序列化与 auto-config 隔离用例。当前全仓 75 条用例。
+依赖 `TransactionUtils.afterCommit` 的 Redis 失效逻辑在 `@Transactional` 测试中不会执行，测试不要用事务回滚代替清理；直接用 `AuthTestStateCleaner` 或非事务用例。
+
+`auth-test` 模块包含基类一致性用例（覆盖第 16 章 25 个场景，刷新宽限与 cookie/body 设备差异合并验证）+ 滑块端点冒烟 + 关闭滑块回归 + `user.id` 序列化 + permit-path 与 permit-get-path + 跨端 token 拦截 + body 登录 deviceId + grant 缺参 + 状态 SPI 透传 `clientId` + 端点注册器 + 业务 advice 边界；`auth-core` 另有权限缓存、受控登录、配置校验、微信 Bean 装配、SPI 构造环等单测，`auth-web` 另有同源校验、滑块 VO 序列化与 auto-config 隔离用例。当前全仓 76 条用例。
 
 业务项目继承 `AuthConsistencyTestSupport`，提供 `@SpringBootTest` 上下文、DataSource/Redis 容器与 `PrincipalLoader`/`AuthStateProvider`/`WeChatAuthClient` 桩即可运行基类用例。参考 `auth-test/src/test/java/com/example/auth/testapp/AuthConsistencySuiteTest.java`。默认测试账号为 `admin`/`appuser`/`mustchange`/`disabled`，密码 `p@ss`，用户 ID `1/2/4/5`；如测试数据不同，覆盖 `adminAccount()` 等方法。测试库需先执行 `db/auth.sql`（或由业务测试初始化器建表），基类在每个用例前通过 `AuthTestStateCleaner` 清空三张 auth 表与 `auth:*` 键；自建测试基类可直接调用该类，不必重写清理逻辑。
 
@@ -454,6 +464,7 @@ AUTH_TEST_LOCAL=true mvn clean test -pl auth-test -am -Dmaven.test.skip=false
 - 滑块挑战生成、校验后签发票据
 - 公开回调放行、公共读仅 GET/HEAD 放行、跨端 token 拦截、端点自动注册开关与冲突提示、状态 SPI 透传 `clientId`
 - body 模式登录缺 `deviceId`、password grant 缺参返回 40000（不再落 500）
+- 多个 `RequestMappingHandlerMapping`（actuator/springdoc）下正常启动；`AuthStateProvider` 依赖业务 Service 时不再构造环
 
 Testcontainers 在受限 Docker 镜像源下通过 Surefire 注入 `ryuk.disabled=true`（见 `auth-test/pom.xml`），容器仍由 `@AfterAll` 正常停止；镜像使用本机已有的 `mysql:8.0` 与 `redis:8.6.3`。
 
@@ -484,6 +495,12 @@ A：starter 的 `AuthExceptionHandler` 只覆盖认证端点包，业务 Control
 
 **Q：启动报 `Ambiguous mapping`？**
 A：旧 Controller 占用了 `{clients[].path}/login`、`/refresh` 或 `/logout`。删除旧映射，或设 `app.auth.endpoints.enabled=false` 由业务自行实现认证端点；异常信息会给出冲突的 HTTP 方法与路径。注意带 `consumes/produces` 的旧映射可能不报 Ambiguous 而静默胜出，迁移时仍应删除旧映射；关闭端点注册只解决路径/报文形状，不改变 refresh 凭证模型，Cookie 写入、`OriginGuard`、审计、限流需业务自行保证；若 `captcha.enabled=true` 还需自行提供 `/captcha` 与 `/captcha/verify`，否则连续失败后会 40112。
+
+**Q：启动报 `NoUniqueBeanDefinitionException`（`RequestMappingHandlerMapping`）？**
+A：1.1.1 起 starter 用 `@Qualifier("requestMappingHandlerMapping")` 取标准 Mapping，不再受 actuator/springdoc 的 `controllerEndpointHandlerMapping` 影响。旧版本可在业务侧定义 `AuthEndpointRegistrar` Bean 并显式指定 Mapping；升级后删除该覆盖。
+
+**Q：启动报 `AuthStateProvider` / `SessionService` 循环依赖？**
+A：1.1.1 起 `AuthStateService` 延迟注入 `AuthStateProvider`，业务 provider 可以依赖 `AppUserService`，后者再依赖 `SessionService`。如果仍有环，检查是否有其他 SPI 在构造期反向依赖 `SessionService`，可临时用 `ObjectProvider`/`@Lazy` 断开。
 
 **Q：支付回调/第三方通知 401？**
 A：无身份依赖的回调加 `app.auth.permit-paths`，例如 `/api/pay/**`；可选登录的公共读加 `app.auth.permit-get-paths`，例如 `/api/app/experiences/**`，只放行 GET/HEAD，写接口仍走鉴权。不要写 `/api/**`、`/api/admin/**` 这类覆盖 client 受保护路径的模式，启动校验会拒绝；`permit-paths` 落在 client 根下会打 WARN，因为所有方法都会匿名。也不要为此再写覆盖 `/api/**` 的 `SecurityFilterChain`。
