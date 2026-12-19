@@ -3,8 +3,8 @@ package com.example.auth.wechat;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.EnumMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 import com.example.auth.core.config.AuthProperties;
 import com.example.auth.core.error.AuthException;
@@ -12,6 +12,7 @@ import com.example.auth.core.spi.WeChatAuthClient;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.MediaType;
+import org.springframework.util.StringUtils;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 
@@ -36,17 +37,18 @@ public class HttpWeChatAuthClient implements WeChatAuthClient {
 
     private final Clock clock;
 
-    private final Map<WeChatApp, CachedToken> tokens = new EnumMap<>(WeChatApp.class);
+    private final Map<String, CachedToken> tokens = new ConcurrentHashMap<>();
 
     private final RestClient restClient = buildRestClient();
 
     @Override
-    public String getPhoneNumber(String phoneCode, WeChatApp app) {
+    public String getPhoneNumber(String phoneCode, String appKey) {
         if (phoneCode == null || phoneCode.isBlank()) {
             throw AuthException.wechatCodeInvalid();
         }
+        credentials(appKey);
         for (int attempt = 0; attempt < 2; attempt++) {
-            String token = accessToken(app);
+            String token = accessToken(appKey);
             Map<String, Object> body = post("/wxa/business/getuserphonenumber?access_token={token}",
                     Map.of("code", phoneCode), token);
             int errcode = errcode(body);
@@ -54,7 +56,7 @@ public class HttpWeChatAuthClient implements WeChatAuthClient {
                 return extractPhone(body);
             }
             if (errcode == TOKEN_INVALID || errcode == TOKEN_INVALID_2 || errcode == TOKEN_EXPIRED) {
-                tokens.remove(app);
+                tokens.remove(appKey);
                 continue;
             }
             throw AuthException.wechatCodeInvalid();
@@ -63,11 +65,11 @@ public class HttpWeChatAuthClient implements WeChatAuthClient {
     }
 
     @Override
-    public String getOpenid(String jsCode, WeChatApp app) {
+    public String getOpenid(String jsCode, String appKey) {
         if (jsCode == null || jsCode.isBlank()) {
             throw AuthException.wechatCodeInvalid();
         }
-        AuthProperties.App credentials = credentials(app);
+        AuthProperties.App credentials = credentials(appKey);
         Map<String, Object> body;
         try {
             body = restClient.get()
@@ -100,24 +102,24 @@ public class HttpWeChatAuthClient implements WeChatAuthClient {
         throw AuthException.dependencyUnavailable();
     }
 
-    private String accessToken(WeChatApp app) {
-        CachedToken cached = tokens.get(app);
+    private String accessToken(String appKey) {
+        CachedToken cached = tokens.get(appKey);
         if (cached != null && cached.expiresAt().isAfter(clock.instant())) {
             return cached.token();
         }
         synchronized (tokens) {
-            cached = tokens.get(app);
+            cached = tokens.get(appKey);
             if (cached != null && cached.expiresAt().isAfter(clock.instant())) {
                 return cached.token();
             }
-            CachedToken fetched = fetchAccessToken(app);
-            tokens.put(app, fetched);
+            CachedToken fetched = fetchAccessToken(appKey);
+            tokens.put(appKey, fetched);
             return fetched.token();
         }
     }
 
-    private CachedToken fetchAccessToken(WeChatApp app) {
-        AuthProperties.App credentials = credentials(app);
+    private CachedToken fetchAccessToken(String appKey) {
+        AuthProperties.App credentials = credentials(appKey);
         Map<String, Object> body;
         try {
             body = restClient.get()
@@ -178,8 +180,14 @@ public class HttpWeChatAuthClient implements WeChatAuthClient {
         return value instanceof Number number ? number.intValue() : 0;
     }
 
-    private AuthProperties.App credentials(WeChatApp app) {
-        return app == WeChatApp.MERCHANT ? properties.getWechat().getMerchant() : properties.getWechat().getApp();
+    private AuthProperties.App credentials(String appKey) {
+        AuthProperties.Wechat wechat = properties.getWechat();
+        AuthProperties.App app = appKey == null || wechat == null || wechat.getApps() == null ? null
+                : wechat.getApps().get(appKey);
+        if (app == null || !StringUtils.hasText(app.getAppid()) || !StringUtils.hasText(app.getSecret())) {
+            throw AuthException.dependencyUnavailable();
+        }
+        return app;
     }
 
     private static RestClient buildRestClient() {

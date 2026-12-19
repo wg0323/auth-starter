@@ -9,29 +9,17 @@ public interface WeChatAuthClient {
      * 用手机号 code 换取手机号。
      *
      * @param phoneCode 手机号 code
-     * @param app       小程序类型
+     * @param appKey    微信应用凭据名，对应 app.auth.wechat.apps 的 key
      * @return 手机号
      */
-    String getPhoneNumber(String phoneCode, WeChatApp app);
+    String getPhoneNumber(String phoneCode, String appKey);
 
     /**
      * 用 wx.login code 换取 openid。
      *
      * @param jsCode 登录 code
-     * @param app    小程序类型
+     * @param appKey 微信应用凭据名，对应 app.auth.wechat.apps 的 key
      * @return openid
      */
-    String getOpenid(String jsCode, WeChatApp app);
-
-    /**
-     * 小程序类型。
-     */
-    enum WeChatApp {
-
-        /** 顾客端。 */
-        CUSTOMER,
-
-        /** 商家端。 */
-        MERCHANT
-    }
+    String getOpenid(String jsCode, String appKey);
 }

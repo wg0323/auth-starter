@@ -39,12 +39,13 @@ app:
       fail-open: false
     wechat:
       mock-enabled: false
-      app:
-        appid: wx-test
-        secret: wx-test-secret
-      merchant:
-        appid: wx-merchant
-        secret: wx-merchant-secret
+      apps:
+        customer:
+          appid: wx-test
+          secret: wx-test-secret
+        merchant:
+          appid: wx-merchant
+          secret: wx-merchant-secret
     cleanup:
       enabled: false
     clients:
@@ -61,6 +62,7 @@ app:
         audience: app
         transport: body
         grants: [password, wechat_phone]
+        wechat-app: customer
         access-ttl: 30m
         refresh-idle-ttl: 7d
         refresh-absolute-ttl: 7d

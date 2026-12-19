@@ -304,12 +304,13 @@ app:
       fail-open: false                           # 固定 false，配 true 启动失败
     wechat:
       mock-enabled: false                        # 仅 dev/test 可为 true；其他 profile 启动失败
-      app:                                       # 只有 grants 含 wechat_phone 时才要求非空
-        appid: ${WX_APPID:}
-        secret: ${WX_APPSECRET:}
-      merchant:                                  # 只有 grants 含 wechat_openid / password_wechat_bind 时才要求非空
-        appid: ${WX_MERCHANT_APPID:}
-        secret: ${WX_MERCHANT_SECRET:}
+      apps:                                      # 命名微信应用凭据，key 由 client 的 wechat-app 引用
+        customer:
+          appid: ${WX_APPID:}
+          secret: ${WX_APPSECRET:}
+        merchant:
+          appid: ${WX_MERCHANT_APPID:}
+          secret: ${WX_MERCHANT_SECRET:}
     cleanup:
       enabled: true                              # 每日 03:30 清理过期会话与审计
     clients:
@@ -326,6 +327,7 @@ app:
         audience: app
         transport: body
         grants: [wechat_phone]
+        wechat-app: customer                     # 该端微信 grant 使用的凭据名，对应 wechat.apps 的 key
         access-ttl: 30m
         refresh-idle-ttl: 7d
         refresh-absolute-ttl: 7d
@@ -334,6 +336,7 @@ app:
         audience: merchant
         transport: body
         grants: [password_wechat_bind, wechat_openid]
+        wechat-app: merchant
         access-ttl: 30m
         refresh-idle-ttl: 7d
         refresh-absolute-ttl: 7d
@@ -370,8 +373,8 @@ captcha:
 | `AUTH_SECRET` | 是 | 当前签名密钥，至少 32 字节 |
 | `AUTH_SECRET_OLD_ID` / `AUTH_SECRET_OLD` | 轮换期 | 旧密钥的 kid 与密钥，必须成对配置，旧密钥同样至少 32 字节 |
 | `AUTH_WORKER_ID` / `AUTH_DATACENTER_ID` | 多实例必填 | 0~31；同一集群每个实例的组合必须唯一 |
-| `WX_APPID` / `WX_APPSECRET` | 含 `wechat_phone` 的端 | 顾客小程序凭据 |
-| `WX_MERCHANT_APPID` / `WX_MERCHANT_SECRET` | 含 `wechat_openid` 或 `password_wechat_bind` 的端 | 商家小程序凭据，与顾客端不同 |
+| `WX_APPID` / `WX_APPSECRET` | `wechat-app: customer` 的端 | 顾客小程序凭据，写入 `app.auth.wechat.apps.customer` |
+| `WX_MERCHANT_APPID` / `WX_MERCHANT_SECRET` | `wechat-app: merchant` 的端 | 商家小程序凭据，写入 `app.auth.wechat.apps.merchant`，与顾客端不同 |
 | `SPRING_PROFILES_ACTIVE` | 生产 | 生产使用 `prod` |
 
 ### 配置项速查
@@ -399,6 +402,8 @@ captcha:
 | `app.auth.captcha.ticket-ttl` | `2m` | 滑块票据有效期，一次性消费 |
 | `app.auth.captcha.fail-open` | `false` | 固定 `false`，配 `true` 启动失败 |
 | `app.auth.wechat.mock-enabled` | `false` | 仅 `dev`/`test` profile 可为 `true` |
+| `app.auth.wechat.apps.<name>.appid` / `secret` | 无 | 命名微信小程序凭据，供 `clients[].wechat-app` 引用；被引用时 `appid`/`secret` 必填 |
+| `app.auth.clients.<id>.wechat-app` | 无 | 该端微信 grant 使用的凭据名，对应 `app.auth.wechat.apps.<name>`；启用任一微信 grant 时必填 |
 | `app.auth.cleanup.enabled` | `true` | 每日 03:30 清理，过期会话保留 90 天、审计保留 180 天 |
 | `app.auth.clients.<id>.path` | 无（必填） | 端认证路径前缀，以 `/` 开头，放在 `/api/` 下 |
 | `app.auth.clients.<id>.audience` | 等于 clientId | JWT `aud` |
@@ -421,7 +426,7 @@ captcha:
 - 显式配置的 `must-change-password-whitelist` 没有覆盖某个 client 的认证路径。
 - `permit-paths` / `permit-get-paths` 有首尾空白或不以 `/` 开头，或覆盖了 client 受保护路径。
 - `mock-enabled=true` 但当前不是 `dev`/`test` profile，或处于 `prod`。
-- 某端 `grants` 含 `wechat_*` 但容器没有 `WeChatAuthClient` Bean；使用内置 HTTP 客户端时对应 `app` / `merchant` 的 `appid` 或 `secret` 为空。
+- 某端 `grants` 含 `wechat_*` 但容器没有 `WeChatAuthClient` Bean；使用内置 HTTP 客户端时该端未配 `wechat-app`，或所指 `app.auth.wechat.apps.<name>` 的 `appid` 或 `secret` 为空。
 
 ## 实现 SPI
 
@@ -587,7 +592,7 @@ public class AdminPermissionProvider implements PermissionProvider {
 
 - `AuthAuditSink` 不实现时，默认由 `JdbcAuthAuditSink` 异步写 `auth_audit_log`；只有需要改写到 MQ 或文件时才提供自己的 Bean。
 - `WeChatAuthClient` 由 `auth-wechat` 自动装配：`mock-enabled=false` 时注册内置 HTTP 客户端（Spring `RestClient` 直连微信）；`dev`/`test` profile 且 `mock-enabled=true` 时注册 Mock 客户端。业务自定义 `WeChatAuthClient` Bean 会覆盖内置实现。
-- 凭据归属：`wechat_phone` 使用 `app.auth.wechat.app`（顾客端）；`wechat_openid`、`password_wechat_bind` 使用 `app.auth.wechat.merchant`（商家端）。
+- 凭据归属：三个微信 grant 均使用所属 client 的 `wechat-app` 指定凭据，具体 `appid`/`secret` 配在 `app.auth.wechat.apps.<name>`；每个端对应一个小程序，不同端可引用同一凭据。
 - 微信 code 在换取 openid 或手机号之前就写入 Redis，提交即视为消费，TTL 5 分钟。微信接口超时或返回 50301 后，用同一个 code 重试会返回 40106，客户端必须重新获取 code。
 
 ### 登录方式与 LoginCommand 字段
@@ -596,9 +601,9 @@ public class AdminPermissionProvider implements PermissionProvider {
 | --- | --- | --- |
 | `password` | `username`、`password` | 查账号、BCrypt 校验、失败统一 40104 |
 | `sms` | `username`、`smsCode` | 短信码存储、过期与一码一用由业务负责；starter 不发送短信 |
-| `wechat_phone` | `verifiedPhone`（starter 已用 `phoneCode` 向顾客端换取） | 按手机号查或创建会员，手机号唯一索引 |
-| `password_wechat_bind` | `username`、`password`、`verifiedOpenid`（商家端换取） | 校验密码并绑定 openid，检查 openid 唯一性 |
-| `wechat_openid` | `verifiedOpenid`（商家端换取） | 按 openid 查绑定的员工账号；解绑时调用 `revokeUser` |
+| `wechat_phone` | `verifiedPhone`（starter 已用 `phoneCode` 按该端 `wechat-app` 凭据换取） | 按手机号查或创建会员，手机号唯一索引 |
+| `password_wechat_bind` | `username`、`password`、`verifiedOpenid`（按该端 `wechat-app` 凭据换取） | 校验密码并绑定 openid，检查 openid 唯一性 |
+| `wechat_openid` | `verifiedOpenid`（按该端 `wechat-app` 凭据换取） | 按 openid 查绑定的员工账号；解绑时调用 `revokeUser` |
 
 `command` 里的其他字段包括 `clientId`、`deviceId`、`ip`、`userAgent`、`phoneCode`、`wxCode`。`clients[].grants` 未包含的 `grantType`、或请求里未知的 `grantType`，starter 会在调用 `PrincipalLoader` 之前返回 40108。
 
@@ -1166,7 +1171,7 @@ location / {
 | --- | --- | --- |
 | 启动报 `认证配置非法：secret 至少 32 字节` | `app.auth.secret` 未配置或不足 32 字节 | 设置 `AUTH_SECRET`，长度不少于 32 字节 |
 | 启动报 `认证配置非法：must-change-password-whitelist 未覆盖 client admin 的认证路径` | 显式白名单漏了该端认证路径 | 补 `{client.path}/**`，同时保留业务改密接口路径 |
-| 启动报 `认证配置非法：client app 启用 WECHAT_PHONE，必须配置 app.auth.wechat.app.appid 与 secret` | 启用了微信 grant 但没有凭据或自定义客户端 | 补齐 `WX_APPID`/`WX_APPSECRET`，或提供自定义 `WeChatAuthClient` Bean |
+| 启动报 `认证配置非法：client app 启用 WECHAT_PHONE，必须配置 wechat-app 指定 app.auth.wechat.apps 下的凭据名` 或 `必须配置 app.auth.wechat.apps.<name>.appid 与 secret` | 使用内置 HTTP 客户端且启用了微信 grant：未配 `wechat-app`，或所指凭据的 `appid`/`secret` 缺失 | 为该端配置 `wechat-app` 并在 `app.auth.wechat.apps` 补齐对应 `appid`/`secret`，或提供自定义 `WeChatAuthClient` Bean |
 | 启动报 `认证端点 POST /api/admin/auth/login 已被业务映射占用` | 旧登录 Controller 或同名映射仍在 | 删除旧映射，或设 `app.auth.endpoints.enabled=false` 自行实现认证端点 |
 | 业务接口抛 `AuthException` 变成 500 / 50000 | starter 的异常 advice 只覆盖认证端点包 | 在业务全局 advice 中按 `errorCode.getHttpStatus()`/`getCode()` 转换并补 `Retry-After` |
 | 登录成功但业务接口 401（40101） | 请求没带 `Authorization: Bearer`；改密或 `logout-all` 后版本已变；服务器时钟漂移 | 检查请求头与 NTP；客户端收到 40101 静默刷新一次 |

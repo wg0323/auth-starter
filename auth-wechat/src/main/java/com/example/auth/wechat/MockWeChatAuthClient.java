@@ -12,7 +12,7 @@ public class MockWeChatAuthClient implements WeChatAuthClient {
     private static final String OPENID_PREFIX = "mock-openid-";
 
     @Override
-    public String getPhoneNumber(String phoneCode, WeChatApp app) {
+    public String getPhoneNumber(String phoneCode, String appKey) {
         if (phoneCode == null || phoneCode.isBlank()) {
             throw AuthException.wechatCodeInvalid();
         }
@@ -20,7 +20,7 @@ public class MockWeChatAuthClient implements WeChatAuthClient {
     }
 
     @Override
-    public String getOpenid(String jsCode, WeChatApp app) {
+    public String getOpenid(String jsCode, String appKey) {
         if (jsCode == null || jsCode.isBlank()) {
             throw AuthException.wechatCodeInvalid();
         }

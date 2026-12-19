@@ -26,6 +26,9 @@ public class ClientProperties {
     /** 允许的登录方式。 */
     private List<GrantType> grants = new ArrayList<>();
 
+    /** 微信应用凭据名，对应 app.auth.wechat.apps 的 key；启用任一微信 grant 时必填。 */
+    private String wechatApp;
+
     /** access token 有效期，最大 30 分钟。 */
     private Duration accessTtl = Duration.ofMinutes(30);
 

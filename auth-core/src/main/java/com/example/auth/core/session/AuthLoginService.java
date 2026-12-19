@@ -98,7 +98,7 @@ public class AuthLoginService {
 
         LoginCommand command = null;
         try {
-            command = buildCommand(data, grant, clientId, ip, ua);
+            command = buildCommand(data, grant, clientId, client.getWechatApp(), ip, ua);
             AuthPrincipal principal = principalLoader.load(command);
             if (principal == null || principal.userId() == null) {
                 throw AuthException.loginFailed();
@@ -178,7 +178,8 @@ public class AuthLoginService {
         return new LoginResult(tokens, principal.userId(), principal.displayName(), clientId);
     }
 
-    private LoginCommand buildCommand(LoginRequestData data, GrantType grant, String clientId, String ip, String ua) {
+    private LoginCommand buildCommand(LoginRequestData data, GrantType grant, String clientId, String wechatApp,
+                                      String ip, String ua) {
         LoginCommand.LoginCommandBuilder builder = LoginCommand.builder()
                 .grantType(grant)
                 .clientId(clientId)
@@ -204,8 +205,7 @@ public class AuthLoginService {
                     throw AuthException.rateLimited(WECHAT_RATE_RETRY_SECONDS);
                 }
                 consumeWechatCode(data.phoneCode(), true);
-                String phone = requireWeChatClient().getPhoneNumber(data.phoneCode(),
-                        WeChatAuthClient.WeChatApp.CUSTOMER);
+                String phone = requireWeChatClient().getPhoneNumber(data.phoneCode(), wechatApp);
                 if (phone == null || phone.isBlank()) {
                     throw AuthException.wechatCodeInvalid();
                 }
@@ -213,8 +213,7 @@ public class AuthLoginService {
             }
             case WECHAT_OPENID -> {
                 consumeWechatCode(data.wxCode(), false);
-                String openid = requireWeChatClient().getOpenid(data.wxCode(),
-                        WeChatAuthClient.WeChatApp.MERCHANT);
+                String openid = requireWeChatClient().getOpenid(data.wxCode(), wechatApp);
                 if (openid == null || openid.isBlank()) {
                     throw AuthException.wechatCodeInvalid();
                 }
@@ -224,8 +223,7 @@ public class AuthLoginService {
                 requireText(data.username(), "username");
                 requireText(data.password(), "password");
                 consumeWechatCode(data.wxCode(), false);
-                String openid = requireWeChatClient().getOpenid(data.wxCode(),
-                        WeChatAuthClient.WeChatApp.MERCHANT);
+                String openid = requireWeChatClient().getOpenid(data.wxCode(), wechatApp);
                 if (openid == null || openid.isBlank()) {
                     throw AuthException.wechatCodeInvalid();
                 }

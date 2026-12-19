@@ -22,23 +22,75 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class WeChatAutoConfigurationTest {
 
     @Test
-    void should_fail_when_phone_grant_has_no_app_credentials() {
-        WeChatAutoConfiguration.HttpConfiguration configuration = new WeChatAutoConfiguration.HttpConfiguration();
+    void should_fail_when_wechat_grant_has_no_wechat_app() {
+        AuthProperties properties = propertiesWith(GrantType.WECHAT_PHONE);
 
         IllegalStateException exception = assertThrows(IllegalStateException.class,
-                () -> configuration.weChatAuthClient(propertiesWith(GrantType.WECHAT_PHONE), Clock.systemUTC()));
+                () -> configuration().weChatAuthClient(properties, Clock.systemUTC()));
 
-        assertTrue(exception.getMessage().contains("app.auth.wechat.app"), exception.getMessage());
+        assertTrue(exception.getMessage().contains("wechat-app"), exception.getMessage());
     }
 
     @Test
-    void should_build_client_when_credentials_present() {
+    void should_fail_when_referenced_wechat_app_credentials_missing() {
         AuthProperties properties = propertiesWith(GrantType.WECHAT_PHONE);
-        properties.getWechat().getApp().setAppid("appid");
-        properties.getWechat().getApp().setSecret("secret");
-        WeChatAutoConfiguration.HttpConfiguration configuration = new WeChatAutoConfiguration.HttpConfiguration();
+        properties.getClients().get("app").setWechatApp("customer");
 
-        assertNotNull(configuration.weChatAuthClient(properties, Clock.systemUTC()));
+        IllegalStateException exception = assertThrows(IllegalStateException.class,
+                () -> configuration().weChatAuthClient(properties, Clock.systemUTC()));
+
+        assertTrue(exception.getMessage().contains("app.auth.wechat.apps.customer"), exception.getMessage());
+    }
+
+    @Test
+    void should_build_client_when_each_client_selects_own_wechat_app() {
+        AuthProperties properties = propertiesWith(GrantType.WECHAT_OPENID);
+        properties.getClients().get("app").setWechatApp("customer");
+        ClientProperties merchant = new ClientProperties();
+        merchant.setPath("/api/merchant/auth");
+        merchant.setGrants(new ArrayList<>(List.of(GrantType.WECHAT_OPENID)));
+        merchant.setWechatApp("merchant");
+        properties.getClients().put("merchant", merchant);
+        putCredentials(properties, "customer", "wx-test", "wx-test-secret");
+        putCredentials(properties, "merchant", "wx-merchant", "wx-merchant-secret");
+
+        assertNotNull(configuration().weChatAuthClient(properties, Clock.systemUTC()));
+    }
+
+    @Test
+    void should_fail_when_referenced_wechat_app_secret_missing() {
+        AuthProperties properties = propertiesWith(GrantType.WECHAT_PHONE);
+        properties.getClients().get("app").setWechatApp("customer");
+        putCredentials(properties, "customer", "wx-test", null);
+
+        IllegalStateException exception = assertThrows(IllegalStateException.class,
+                () -> configuration().weChatAuthClient(properties, Clock.systemUTC()));
+
+        assertTrue(exception.getMessage().contains("app.auth.wechat.apps.customer"), exception.getMessage());
+    }
+
+    @Test
+    void should_fail_when_second_client_references_missing_wechat_app() {
+        AuthProperties properties = propertiesWith(GrantType.WECHAT_PHONE);
+        properties.getClients().get("app").setWechatApp("customer");
+        putCredentials(properties, "customer", "wx-test", "wx-test-secret");
+        ClientProperties merchant = new ClientProperties();
+        merchant.setPath("/api/merchant/auth");
+        merchant.setGrants(new ArrayList<>(List.of(GrantType.WECHAT_OPENID)));
+        merchant.setWechatApp("missing");
+        properties.getClients().put("merchant", merchant);
+
+        IllegalStateException exception = assertThrows(IllegalStateException.class,
+                () -> configuration().weChatAuthClient(properties, Clock.systemUTC()));
+
+        assertTrue(exception.getMessage().contains("app.auth.wechat.apps.missing"), exception.getMessage());
+    }
+
+    @Test
+    void should_ignore_client_without_wechat_grant() {
+        AuthProperties properties = propertiesWith(GrantType.PASSWORD);
+
+        assertNotNull(configuration().weChatAuthClient(properties, Clock.systemUTC()));
     }
 
     @Test
@@ -46,6 +98,10 @@ class WeChatAutoConfigurationTest {
         new ApplicationContextRunner()
                 .withConfiguration(AutoConfigurations.of(WeChatAutoConfiguration.class))
                 .run(context -> assertThat(context).doesNotHaveBean(WeChatAuthClient.class));
+    }
+
+    private WeChatAutoConfiguration.HttpConfiguration configuration() {
+        return new WeChatAutoConfiguration.HttpConfiguration();
     }
 
     private AuthProperties propertiesWith(GrantType grant) {
@@ -57,5 +113,12 @@ class WeChatAutoConfigurationTest {
         clients.put("app", client);
         properties.setClients(clients);
         return properties;
+    }
+
+    private void putCredentials(AuthProperties properties, String appKey, String appid, String secret) {
+        AuthProperties.App app = new AuthProperties.App();
+        app.setAppid(appid);
+        app.setSecret(secret);
+        properties.getWechat().getApps().put(appKey, app);
     }
 }

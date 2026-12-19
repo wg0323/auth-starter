@@ -196,12 +196,14 @@ app:
       fail-open: false
     wechat:
       mock-enabled: false
-      app:
-        appid: ${WX_APPID:}
-        secret: ${WX_APPSECRET:}
-      merchant:
-        appid: ${WX_MERCHANT_APPID:}
-        secret: ${WX_MERCHANT_SECRET:}
+      # 命名微信应用凭据，key 由各端 wechat-app 引用
+      apps:
+        customer:
+          appid: ${WX_APPID:}
+          secret: ${WX_APPSECRET:}
+        merchant:
+          appid: ${WX_MERCHANT_APPID:}
+          secret: ${WX_MERCHANT_SECRET:}
     clients:
       admin:
         path: /api/admin/auth
@@ -216,6 +218,7 @@ app:
         audience: app
         transport: body
         grants: [wechat_phone]
+        wechat-app: customer
         access-ttl: 30m
         refresh-idle-ttl: 7d
         refresh-absolute-ttl: 7d
@@ -224,6 +227,7 @@ app:
         audience: merchant
         transport: body
         grants: [password_wechat_bind, wechat_openid]
+        wechat-app: merchant
         access-ttl: 30m
         refresh-idle-ttl: 7d
         refresh-absolute-ttl: 7d
@@ -253,7 +257,7 @@ captcha:
     enabled: false
 ```
 
-启动校验会拒绝这些配置：`secret` 不足 32 字节、`cookie.secure=false`、`captcha.fail-open=true`、重密钥只配一半、`refresh-grace` 不在 5~60 秒、prod 或非 dev/test profile 开启微信 Mock、显式白名单未覆盖任一 client 认证路径、`permit-get-paths` 覆盖认证端点。
+启动校验会拒绝这些配置：`secret` 不足 32 字节、`cookie.secure=false`、`captcha.fail-open=true`、重密钥只配一半、`refresh-grace` 不在 5~60 秒、prod 或非 dev/test profile 开启微信 Mock、显式白名单未覆盖任一 client 认证路径、`permit-get-paths` 覆盖认证端点、使用内置 HTTP 客户端时启用微信 grant 的 client 未配 `wechat-app` 或所指 `app.auth.wechat.apps.<name>` 凭据不完整。
 
 ### 4. 实现 SPI
 
@@ -313,7 +317,7 @@ public class AdminStateProvider implements AuthStateProvider {
 - `AuthAuditSink`：不实现时默认写 `auth_audit_log`。
 - `PermissionProvider`：实现后权限码会按 `uid + auth_version` 缓存在 `auth:authz:{uid}:{ver}` 5 分钟，并注入到 SecurityContext，业务自行 `@EnableMethodSecurity` + `@PreAuthorize("hasAuthority('order:manage')")`。
 
-微信三个 grant 的身份解析约定：
+微信三个 grant 的身份解析约定：三个微信 grant 都使用所属 client 的 `wechat-app` 指向的 `app.auth.wechat.apps.<name>` 凭据，同一端对应一个小程序。
 
 | grant | 业务 `PrincipalLoader` 收到的字段 | 业务职责 |
 | --- | --- | --- |
@@ -389,7 +393,7 @@ AUTH_TEST_LOCAL=true mvn clean test -pl auth-test -am -Dmaven.test.skip=false
 
 依赖 `TransactionUtils.afterCommit` 的 Redis 失效逻辑在 `@Transactional` 测试中不会执行，测试不要用事务回滚代替清理；直接用 `AuthTestStateCleaner` 或非事务用例。
 
-`auth-test` 模块包含基类一致性用例（覆盖 41 个场景，刷新宽限与 cookie/body 设备差异合并验证）+ 滑块端点冒烟 + 关闭滑块回归 + `user.id` 序列化 + permit-path 与 permit-get-path + 跨端 token 拦截 + body 登录 deviceId + grant 缺参 + 状态 SPI 透传 `clientId` + 端点注册器 + 业务 advice 边界；`auth-core` 另有权限缓存、受控登录、配置校验、微信 Bean 装配、SPI 构造环等单测，`auth-web` 另有同源校验、滑块 VO 序列化与 auto-config 隔离用例。当前全仓 76 条用例，上次本地执行全部通过。
+`auth-test` 模块包含基类一致性用例（覆盖 41 个场景，刷新宽限与 cookie/body 设备差异合并验证）+ 滑块端点冒烟 + 关闭滑块回归 + `user.id` 序列化 + permit-path 与 permit-get-path + 跨端 token 拦截 + body 登录 deviceId + grant 缺参 + 状态 SPI 透传 `clientId` + 端点注册器 + 业务 advice 边界；`auth-core` 另有权限缓存、受控登录、配置校验、微信 Bean 装配、SPI 构造环等单测，`auth-web` 另有同源校验、滑块 VO 序列化与 auto-config 隔离用例。当前全仓 85 条用例，上次本地执行全部通过。
 
 业务项目继承 `AuthConsistencyTestSupport`，提供 `@SpringBootTest` 上下文、DataSource/Redis 容器与 `PrincipalLoader`/`AuthStateProvider`/`WeChatAuthClient` 桩即可运行基类用例。参考 `auth-test/src/test/java/com/example/auth/testapp/AuthConsistencySuiteTest.java`。默认测试账号为 `admin`/`appuser`/`mustchange`/`disabled`，密码 `p@ss`，用户 ID `1/2/4/5`；如测试数据不同，覆盖 `adminAccount()` 等方法。测试库需先执行 `db/auth.sql`（或由业务测试初始化器建表），基类在每个用例前通过 `AuthTestStateCleaner` 清空三张 auth 表与 `auth:*` 键；自建测试基类可直接调用该类，不必重写清理逻辑。
 
@@ -430,6 +434,8 @@ Testcontainers 在受限 Docker 镜像源下通过 Surefire 注入 `ryuk.disable
 | `app.auth.captcha.enabled` | 是否启用滑块；关闭后登录不再要求 `captchaTicket` | `true` |
 | `app.auth.captcha.required-after-failures` | 第几次失败后要求滑块 | `3` |
 | `app.auth.wechat.mock-enabled` | 仅 dev/test 可为 `true`；其他 profile 下配 `true` 启动失败 | `false` |
+| `app.auth.wechat.apps.<name>.appid` / `secret` | 命名微信小程序凭据，供 `clients[].wechat-app` 引用；使用内置 HTTP 客户端且被引用时必填 | 无 |
+| `app.auth.clients.*.wechat-app` | 该端微信 grant 使用的凭据名，对应 `app.auth.wechat.apps.<name>`；使用内置 HTTP 客户端且启用任一微信 grant 时必填 | 无 |
 | `app.auth.cleanup.enabled` | 是否启用每日清理任务 | `true` |
 | `app.auth.worker-id` / `datacenter-id` | 雪花 ID 实例号，多实例必须唯一（0~31）；prod 下均为 0 启动会 WARN | `0` |
 | `server.forward-headers-strategy` | 让 `getRemoteAddr()` 取代理后的真实 IP（Boot 配置键） | 无 |

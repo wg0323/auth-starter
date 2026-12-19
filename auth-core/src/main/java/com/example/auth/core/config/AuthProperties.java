@@ -117,9 +117,8 @@ public class AuthProperties {
         /** 仅 dev/test 可为 true。 */
         private boolean mockEnabled;
 
-        private App app = new App();
-
-        private App merchant = new App();
+        /** 命名微信应用凭据，key 由 clients[].wechat-app 引用。 */
+        private Map<String, App> apps = new LinkedHashMap<>();
     }
 
     @Getter

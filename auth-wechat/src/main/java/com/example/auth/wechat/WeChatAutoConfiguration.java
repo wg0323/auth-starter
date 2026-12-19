@@ -1,6 +1,7 @@
 package com.example.auth.wechat;
 
 import java.time.Clock;
+import java.util.List;
 import java.util.Map;
 
 import com.example.auth.core.config.AuthProperties;
@@ -47,17 +48,30 @@ public class WeChatAutoConfiguration {
                 if (client == null || client.getGrants() == null) {
                     continue;
                 }
-                for (GrantType grant : client.getGrants()) {
-                    if (grant == GrantType.WECHAT_PHONE) {
-                        requireCredentials(properties.getWechat().getApp(), entry.getKey(), grant,
-                                "app.auth.wechat.app");
-                    }
-                    if (grant == GrantType.WECHAT_OPENID || grant == GrantType.PASSWORD_WECHAT_BIND) {
-                        requireCredentials(properties.getWechat().getMerchant(), entry.getKey(), grant,
-                                "app.auth.wechat.merchant");
-                    }
+                GrantType wechatGrant = firstWechatGrant(client.getGrants());
+                if (wechatGrant == null) {
+                    continue;
+                }
+                String appKey = client.getWechatApp();
+                if (!StringUtils.hasText(appKey)) {
+                    throw new IllegalStateException("认证配置非法：client " + entry.getKey() + " 启用 " + wechatGrant
+                            + "，必须配置 wechat-app 指定 app.auth.wechat.apps 下的凭据名；"
+                            + "如使用自定义 WeChatAuthClient 请提供 Bean 覆盖内置实现");
+                }
+                AuthProperties.App credentials = properties.getWechat().getApps() == null ? null
+                        : properties.getWechat().getApps().get(appKey);
+                requireCredentials(credentials, entry.getKey(), wechatGrant, "app.auth.wechat.apps." + appKey);
+            }
+        }
+
+        private static GrantType firstWechatGrant(List<GrantType> grants) {
+            for (GrantType grant : grants) {
+                if (grant == GrantType.WECHAT_PHONE || grant == GrantType.WECHAT_OPENID
+                        || grant == GrantType.PASSWORD_WECHAT_BIND) {
+                    return grant;
                 }
             }
+            return null;
         }
 
         private static void requireCredentials(AuthProperties.App app, String clientId, GrantType grant,
