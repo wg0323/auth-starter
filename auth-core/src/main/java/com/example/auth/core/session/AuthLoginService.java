@@ -245,6 +245,10 @@ public class AuthLoginService {
         if (code == null || code.isBlank()) {
             throw AuthException.wechatCodeInvalid();
         }
+        // Mock 模式下 code 由开发者工具固定返回，不做一次性消费
+        if (properties.getWechat().isMockEnabled()) {
+            return;
+        }
         String key = phone ? AuthRedisKeys.wechatPhoneCode(HashUtils.sha256(code))
                 : AuthRedisKeys.wechatLoginCode(HashUtils.sha256(code));
         Boolean absent = redisTemplate.opsForValue().setIfAbsent(key, "1", WECHAT_CODE_TTL);

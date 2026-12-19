@@ -36,6 +36,8 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.reset;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -159,6 +161,25 @@ class AuthLoginServiceTest {
 
         assertEquals("merchant", result.clientId());
         verify(weChatAuthClient).getOpenid("wx-code", "customer");
+    }
+
+    @Test
+    void should_reuse_wechat_code_when_mock_enabled() {
+        properties.getWechat().setMockEnabled(true);
+        addWechatClient("merchant", "/api/merchant/auth", GrantType.WECHAT_OPENID, "customer");
+        WeChatAuthClient weChatAuthClient = stubWechatLogin("merchant", null);
+        when(weChatAuthClient.getOpenid("the code is a mock one", "customer")).thenReturn("mock-openid-1");
+        reset(redisTemplate);
+        when(redisTemplate.opsForValue()).thenThrow(new IllegalStateException("Mock 模式不应访问 Redis"));
+
+        LoginRequestData data = new LoginRequestData("wechat_openid", null, null, null,
+                null, "the code is a mock one", "device-1", null);
+        LoginResult first = loginService.login(data, "merchant", "ip", "ua");
+        LoginResult second = loginService.login(data, "merchant", "ip", "ua");
+
+        assertEquals("merchant", first.clientId());
+        assertEquals("merchant", second.clientId());
+        verify(weChatAuthClient, times(2)).getOpenid("the code is a mock one", "customer");
     }
 
     @Test

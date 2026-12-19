@@ -327,7 +327,7 @@ public class AdminStateProvider implements AuthStateProvider {
 | `password_wechat_bind` | `password`、`verifiedOpenid` | 校验密码并绑定 openid |
 | `wechat_openid` | `verifiedOpenid` | 按 openid 查绑定员工 |
 
-微信 code 在换取 openid/手机号之前就写入 Redis，一旦提交即视为消费；微信接口超时或 50301 后，用同一个 code 重试会返回 40106，客户端需要重新 `wx.login`。
+微信 code 在换取 openid/手机号之前就写入 Redis，一旦提交即视为消费；微信接口超时或 50301 后，用同一个 code 重试会返回 40106，客户端需要重新 `wx.login`。`app.auth.wechat.mock-enabled=true` 时跳过一次性消费校验，便于开发者工具反复使用固定 mock code 登录。
 
 ### 5. 启动
 
@@ -433,7 +433,7 @@ Testcontainers 在受限 Docker 镜像源下通过 Surefire 注入 `ryuk.disable
 | `app.auth.cookie.secure` | 固定 `true`，配 `false` 启动失败 | `true` |
 | `app.auth.captcha.enabled` | 是否启用滑块；关闭后登录不再要求 `captchaTicket` | `true` |
 | `app.auth.captcha.required-after-failures` | 第几次失败后要求滑块 | `3` |
-| `app.auth.wechat.mock-enabled` | 仅 dev/test 可为 `true`；其他 profile 下配 `true` 启动失败 | `false` |
+| `app.auth.wechat.mock-enabled` | 仅 dev/test 可为 `true`；其他 profile 下配 `true` 启动失败；开启后使用 Mock 客户端并跳过微信 code 一次性消费校验 | `false` |
 | `app.auth.wechat.apps.<name>.appid` / `secret` | 命名微信小程序凭据，供 `clients[].wechat-app` 引用；使用内置 HTTP 客户端且被引用时必填 | 无 |
 | `app.auth.clients.*.wechat-app` | 该端微信 grant 使用的凭据名，对应 `app.auth.wechat.apps.<name>`；使用内置 HTTP 客户端且启用任一微信 grant 时必填 | 无 |
 | `app.auth.cleanup.enabled` | 是否启用每日清理任务 | `true` |

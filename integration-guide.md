@@ -593,7 +593,7 @@ public class AdminPermissionProvider implements PermissionProvider {
 - `AuthAuditSink` 不实现时，默认由 `JdbcAuthAuditSink` 异步写 `auth_audit_log`；只有需要改写到 MQ 或文件时才提供自己的 Bean。
 - `WeChatAuthClient` 由 `auth-wechat` 自动装配：`mock-enabled=false` 时注册内置 HTTP 客户端（Spring `RestClient` 直连微信）；`dev`/`test` profile 且 `mock-enabled=true` 时注册 Mock 客户端。业务自定义 `WeChatAuthClient` Bean 会覆盖内置实现。
 - 凭据归属：三个微信 grant 均使用所属 client 的 `wechat-app` 指定凭据，具体 `appid`/`secret` 配在 `app.auth.wechat.apps.<name>`；每个端对应一个小程序，不同端可引用同一凭据。
-- 微信 code 在换取 openid 或手机号之前就写入 Redis，提交即视为消费，TTL 5 分钟。微信接口超时或返回 50301 后，用同一个 code 重试会返回 40106，客户端必须重新获取 code。
+- 微信 code 在换取 openid 或手机号之前就写入 Redis，提交即视为消费，TTL 5 分钟。微信接口超时或返回 50301 后，用同一个 code 重试会返回 40106，客户端必须重新获取 code。`mock-enabled=true` 时跳过该一次性消费校验，开发者工具的固定 mock code 可重复登录。
 
 ### 登录方式与 LoginCommand 字段
 
@@ -1185,7 +1185,7 @@ location / {
 | 频繁返回 409（40109） | 宽限缓存未命中或被 Redis 淘汰 | 客户端按 300ms 退避最多重试 3 次；Redis 配 `noeviction`，核对 `auth:grace:*` 的 TTL |
 | 发布后全员掉线 | 换了 `secret` 但没配 previous；Redis 被清空；清理任务误删 | 轮换期保持双密钥重叠至少 1 小时；核对 Redis 淘汰与清理条件 |
 | 多实例偶发主键冲突，或 prod 启动出现 worker-id WARN | 多个实例的 `worker-id`/`datacenter-id` 相同或均为 0 | 为每个实例注入唯一组合（0~31） |
-| 微信登录重试同一个 code 返回 40106 | 微信 code 一码一用，提交即消费（Redis 5 分钟） | 前端重新调用 `wx.login` 或重新获取手机号 code，禁止双击提交 |
+| 微信登录重试同一个 code 返回 40106 | 微信 code 一码一用，提交即消费（Redis 5 分钟） | 前端重新调用 `wx.login` 或重新获取手机号 code，禁止双击提交；本地 Mock 模式下确认已配 `app.auth.wechat.mock-enabled=true` |
 | 启动报 `认证配置非法：prod 下不允许开启微信 Mock 登录` | `app.auth.wechat.mock-enabled=true` | 生产设为 `false`；Mock 客户端只在 `dev`/`test` profile 注册 |
 | `mvn install` 跑测试卡在 Docker/Testcontainers | 默认测试需要拉取或启动容器，受镜像源限制 | 只安装依赖用 `mvn install -DskipTests`；需要跑测试时确保 Docker 可用，或按 README 用 `AUTH_TEST_LOCAL=true` |
 | 业务接口调用 `SessionService` 抛出的 `AuthException` 返回 200 且 `code` 是业务自定义值 | 业务全局 advice 兜底把 `AuthException` 转成了成功响应 | 在业务全局 advice 中按 `errorCode.getHttpStatus()`/`getCode()` 输出，不要返回 200 |
