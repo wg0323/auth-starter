@@ -17,7 +17,7 @@
 
 业务项目不必再各写一套拦截器、token 校验或登录流程。实现 `PrincipalLoader` 与 `AuthStateProvider` 两个 SPI，就能接入登录、刷新、登出、会话管理、限流、滑块验证码、审计与微信登录。
 
-本文件只给接入步骤和边界。更完整的设计稿在工作区 `docs/auth-standard.md`，但 `docs/` 已被 `.gitignore` 忽略，不会随仓库分发；新环境拿不到该文件时，以本 README 为准。
+新项目接入先读根目录的 [integration-guide.md](integration-guide.md)：依赖、建表 DDL、配置模板、SPI 示例、前端对接、一致性测试与验收清单都在这一份文档里，接入时不需要通读本仓库源码。本 README 保留项目总览、配置速查与维护信息；更完整的设计稿在工作区 `docs/auth-standard.md`，该文件只在本地保存，不随仓库分发。
 
 ### 核心功能
 
@@ -73,6 +73,7 @@
 ```text
 auth-starter/
 ├── pom.xml                       # 聚合父 POM，锁定 jjwt/tianai/swagger 版本
+├── integration-guide.md          # 新项目接入指南（随仓库分发）
 ├── auth-core/                    # 配置、模型、SPI、token、会话、限流、审计、清理
 │   ├── src/main/java/            # 核心实现：config/session/token/ratelimit/audit/spi 等包
 │   └── src/test/java/            # 配置校验、权限缓存、受控登录、微信 Bean 装配等单测
@@ -92,9 +93,11 @@ auth-starter/
 - MySQL 8.4（SQL 兼容 8.0）
 - Redis 8.x（`GETDEL` 要求 6.2+；生产建议 8.x）
 - 业务应用需为 Spring Boot 3.5.x + Spring MVC（Servlet）
-- `db/auth.sql` 与 `docs/auth-standard.md` 均在 `.gitignore` 中；新环境需从维护者处取得，仓库 clone 不包含这两个文件
+- `db/auth.sql` 与 `docs/auth-standard.md` 均在 `.gitignore` 中，仓库 clone 不包含这两个文件；建表 DDL 已内嵌到根目录的 `integration-guide.md`
 
 ## 快速开始
+
+新项目从零接入按 [integration-guide.md](integration-guide.md) 逐步执行；下面只列依赖、配置与测试的速查命令。
 
 ### 1. 建表
 
